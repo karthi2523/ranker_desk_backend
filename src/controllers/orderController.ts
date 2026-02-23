@@ -10,30 +10,59 @@ import { createNotification } from './notificationController';
 export const createOrder = async (req: AuthRequest, res: Response) => {
     try {
         const userId = req.user?.userId;
-        const { materialId } = req.body;
+        const { materialId, packageId } = req.body;
 
-        if (!userId || !materialId) {
-            return res.status(400).json({ message: 'Missing materialId' });
+        if (!userId) {
+            return res.status(401).json({ message: 'Unauthorized' });
         }
 
-        const material = await prisma.material.findUnique({ where: { id: materialId } });
-        if (!material) return res.status(404).json({ message: 'Material not found' });
+        if (!materialId && !packageId) {
+            return res.status(400).json({ message: 'Missing materialId or packageId' });
+        }
+
+        if (materialId && packageId) {
+            return res.status(400).json({ message: 'Provide either materialId or packageId, not both' });
+        }
+
+        let itemTitle = '';
+        let itemPrice = 0;
 
         // Check if already purchased
-        const existingOrder = await prisma.order.findFirst({
-            where: { userId, materialId, status: 'COMPLETED' }
-        });
+        if (materialId) {
+            const material = await prisma.material.findUnique({ where: { id: materialId } });
+            if (!material) return res.status(404).json({ message: 'Material not found' });
+            itemTitle = material.title;
+            itemPrice = material.price;
 
-        if (existingOrder) {
-            return res.status(400).json({ message: 'Material already purchased' });
+            const existingOrder = await prisma.order.findFirst({
+                where: { userId, materialId, status: 'COMPLETED' }
+            });
+
+            if (existingOrder) {
+                return res.status(400).json({ message: 'Material already purchased' });
+            }
+        } else if (packageId) {
+            const pkg = await prisma.package.findUnique({ where: { id: packageId } });
+            if (!pkg) return res.status(404).json({ message: 'Package not found' });
+            itemTitle = pkg.title;
+            itemPrice = pkg.price;
+
+            const existingOrder = await prisma.order.findFirst({
+                where: { userId, packageId, status: 'COMPLETED' }
+            });
+
+            if (existingOrder) {
+                return res.status(400).json({ message: 'Package already purchased' });
+            }
         }
 
         // Create Order (Mock Payment Success)
         const order = await prisma.order.create({
             data: {
                 userId,
-                materialId,
-                amount: material.price,
+                materialId: materialId || undefined,
+                packageId: packageId || undefined,
+                amount: itemPrice,
                 status: 'COMPLETED',
             },
         });
@@ -42,7 +71,7 @@ export const createOrder = async (req: AuthRequest, res: Response) => {
         await createNotification(
             userId,
             'Purchase Successful!',
-            `You have successfully purchased: ${material.title}. You can now access it in your vault.`,
+            `You have successfully purchased: ${itemTitle}. You can now access it in your vault.`,
             'SUCCESS'
         );
 
@@ -54,8 +83,8 @@ export const createOrder = async (req: AuthRequest, res: Response) => {
                 user.email,
                 user.name || 'Student',
                 order.id,
-                material.title,
-                material.price,
+                itemTitle,
+                itemPrice,
                 order.createdAt
             );
         }
@@ -74,6 +103,9 @@ export const listOrders = async (req: AuthRequest, res: Response) => {
             include: {
                 material: {
                     select: { title: true, price: true }
+                },
+                package: {
+                    select: { title: true, price: true }
                 }
             },
             orderBy: { createdAt: 'desc' }
@@ -90,7 +122,8 @@ export const adminListOrders = async (req: AuthRequest, res: Response) => {
         const orders = await prisma.order.findMany({
             include: {
                 user: { select: { email: true, name: true } },
-                material: { select: { title: true } }
+                material: { select: { title: true } },
+                package: { select: { title: true } }
             },
             orderBy: { createdAt: 'desc' }
         });

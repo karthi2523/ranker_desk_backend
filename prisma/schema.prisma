@@ -66,17 +66,44 @@ model Material {
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 
-  orders      Order[]
+  orders          Order[]
+  packageMaterials PackageMaterial[] // Link to junction table
+}
+
+model Package {
+  id          String   @id @default(uuid())
+  title       String
+  description String?
+  price       Float
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  orders           Order[]
+  packageMaterials PackageMaterial[] // Link to junction table
+}
+
+model PackageMaterial {
+  id         String   @id @default(uuid())
+  packageId  String
+  materialId String
+
+  package    Package  @relation(fields: [packageId], references: [id], onDelete: Cascade)
+  material   Material @relation(fields: [materialId], references: [id], onDelete: Cascade)
+
+  @@unique([packageId, materialId]) // Prevent duplicate materials within the same package
 }
 
 model Order {
   id         String   @id @default(uuid())
   userId     String
-  materialId String
+  materialId String?  // Made optional because an order can be for a package instead
+  packageId  String?  // New field for package orders
   amount     Float
   status     String   @default("COMPLETED") // PENDING, COMPLETED, FAILED
   createdAt  DateTime @default(now())
 
   user       User     @relation(fields: [userId], references: [id])
-  material   Material @relation(fields: [materialId], references: [id])
+  material   Material? @relation(fields: [materialId], references: [id])
+  package    Package?  @relation(fields: [packageId], references: [id])
 }

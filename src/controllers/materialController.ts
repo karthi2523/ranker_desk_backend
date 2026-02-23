@@ -41,9 +41,24 @@ export const getMaterial = async (req: AuthRequest, res: Response) => {
         const material = await prisma.material.findUnique({ where: { id } });
         if (!material) return res.status(404).json({ message: 'Material not found' });
 
-        // Check ownership
+        // Check ownership of the material directly, or via any package that contains it
         const order = await prisma.order.findFirst({
-            where: { userId, materialId: id, status: 'COMPLETED' },
+            where: {
+                userId,
+                status: 'COMPLETED',
+                OR: [
+                    { materialId: id },
+                    {
+                        package: {
+                            packageMaterials: {
+                                some: {
+                                    materialId: id
+                                }
+                            }
+                        }
+                    }
+                ]
+            }
         });
 
         const hasAccess = !!order || req.user?.role === 'ADMIN';
@@ -78,7 +93,22 @@ export const streamMaterial = async (req: AuthRequest, res: Response) => {
         // 2. Validate Access (Ownership or Admin)
         if (req.user?.role !== 'ADMIN') {
             const order = await prisma.order.findFirst({
-                where: { userId, materialId: id, status: 'COMPLETED' },
+                where: {
+                    userId,
+                    status: 'COMPLETED',
+                    OR: [
+                        { materialId: id },
+                        {
+                            package: {
+                                packageMaterials: {
+                                    some: {
+                                        materialId: id
+                                    }
+                                }
+                            }
+                        }
+                    ]
+                }
             });
             if (!order) return res.status(403).json({ message: 'Access denied: Material not purchased' });
         }

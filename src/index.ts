@@ -26,6 +26,7 @@ app.use(express.json());
 import authRoutes from './routes/authRoutes';
 import materialRoutes from './routes/materialRoutes';
 import orderRoutes from './routes/orderRoutes';
+import packageRoutes from './routes/packageRoutes';
 import notificationRoutes from './routes/notificationRoutes';
 
 app.get('/', (req, res) => {
@@ -34,6 +35,7 @@ app.get('/', (req, res) => {
 
 app.use('/api/auth', authRoutes);
 app.use('/api/materials', materialRoutes);
+app.use('/api/packages', packageRoutes);
 app.use('/api/orders', orderRoutes);
 app.use('/api/notifications', notificationRoutes);
 
