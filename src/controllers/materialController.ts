@@ -90,17 +90,11 @@ export const streamMaterial = async (req: AuthRequest, res: Response) => {
         const material = await prisma.material.findUnique({ where: { id } });
         if (!material) return res.status(404).json({ message: 'Material not found' });
 
-<<<<<<< HEAD
         // 2. Validate Access (Ownership or Admin) & get order for watermark
         let order: { id: string } | null = null;
 
         if (req.user?.role !== 'ADMIN') {
             order = await prisma.order.findFirst({
-=======
-        // 2. Validate Access (Ownership or Admin)
-        if (req.user?.role !== 'ADMIN') {
-            const order = await prisma.order.findFirst({
->>>>>>> a29548e5749e0ca338d3f7775b1a5a6c6f6919b7
                 where: {
                     userId,
                     status: 'COMPLETED',
@@ -109,39 +103,24 @@ export const streamMaterial = async (req: AuthRequest, res: Response) => {
                         {
                             package: {
                                 packageMaterials: {
-<<<<<<< HEAD
                                     some: { materialId: id }
-=======
-                                    some: {
-                                        materialId: id
-                                    }
->>>>>>> a29548e5749e0ca338d3f7775b1a5a6c6f6919b7
                                 }
                             }
                         }
                     ]
-<<<<<<< HEAD
                 },
                 select: { id: true }
-=======
-                }
->>>>>>> a29548e5749e0ca338d3f7775b1a5a6c6f6919b7
             });
             if (!order) return res.status(403).json({ message: 'Access denied: Material not purchased' });
         }
 
-<<<<<<< HEAD
         // 3. Load the PDF file
-=======
-        // 3. Serve File (Range Requests for PDF Viewer)
->>>>>>> a29548e5749e0ca338d3f7775b1a5a6c6f6919b7
         const filePath = path.join(STORAGE_ROOT, material.filePath);
 
         if (!fs.existsSync(filePath)) {
             return res.status(404).json({ message: 'File resource missing' });
         }
 
-<<<<<<< HEAD
         // 4. Apply Premium Brand Watermark using pdf-lib
         const { PDFDocument, rgb, degrees } = await import('pdf-lib');
 
@@ -224,33 +203,6 @@ export const streamMaterial = async (req: AuthRequest, res: Response) => {
                 'Content-Disposition': 'inline',
             });
             res.end(buffer);
-=======
-        const stat = fs.statSync(filePath);
-        const fileSize = stat.size;
-        const range = req.headers.range;
-
-        if (range) {
-            const parts = range.replace(/bytes=/, "").split("-");
-            const start = parseInt(parts[0], 10);
-            const end = parts[1] ? parseInt(parts[1], 10) : fileSize - 1;
-            const chunksize = (end - start) + 1;
-            const file = fs.createReadStream(filePath, { start, end });
-            const head = {
-                'Content-Range': `bytes ${start}-${end}/${fileSize}`,
-                'Accept-Ranges': 'bytes',
-                'Content-Length': chunksize,
-                'Content-Type': 'application/pdf',
-            };
-            res.writeHead(206, head);
-            file.pipe(res);
-        } else {
-            const head = {
-                'Content-Length': fileSize,
-                'Content-Type': 'application/pdf',
-            };
-            res.writeHead(200, head);
-            fs.createReadStream(filePath).pipe(res);
->>>>>>> a29548e5749e0ca338d3f7775b1a5a6c6f6919b7
         }
 
     } catch (error) {
@@ -324,7 +276,6 @@ export const getDemo = async (req: Request, res: Response) => {
         res.status(500).json({ message: 'Server error' });
     }
 }
-<<<<<<< HEAD
 export const deleteMaterial = async (req: AuthRequest, res: Response) => {
     try {
         const { id } = req.params as { id: string };
@@ -360,5 +311,3 @@ export const updateMaterial = async (req: AuthRequest, res: Response) => {
         res.status(500).json({ message: 'Failed to update asset' });
     }
 }
-=======
->>>>>>> a29548e5749e0ca338d3f7775b1a5a6c6f6919b7

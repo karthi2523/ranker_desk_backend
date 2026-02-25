@@ -6,10 +6,7 @@ import { generateTokens, generateDeviceFingerprint } from '../utils/jwt';
 import { AuthRequest } from '../middleware/auth';
 import { sendOtpEmail } from '../utils/email';
 import { createNotification } from './notificationController';
-<<<<<<< HEAD
 import { randomInt } from 'crypto';
-=======
->>>>>>> a29548e5749e0ca338d3f7775b1a5a6c6f6919b7
 
 // const prisma = new PrismaClient(); // Removed local instantiation
 
@@ -28,13 +25,8 @@ export const register = async (req: Request, res: Response) => {
             data: { email, passwordHash, name },
         });
 
-<<<<<<< HEAD
         // Generate OTP: Cryptographically secure
         const otpCode = randomInt(100000, 999999).toString();
-=======
-        // Generate OTP
-        const otpCode = Math.floor(100000 + Math.random() * 900000).toString();
->>>>>>> a29548e5749e0ca338d3f7775b1a5a6c6f6919b7
         const expiresAt = new Date(Date.now() + 10 * 60 * 1000); // 10 minutes
 
         await prisma.otp.create({
@@ -95,13 +87,8 @@ export const resendOtp = async (req: Request, res: Response) => {
             return res.status(404).json({ message: 'User not found' });
         }
 
-<<<<<<< HEAD
         // Generate new OTP: Cryptographically secure
         const otpCode = randomInt(100000, 999999).toString();
-=======
-        // Generate new OTP
-        const otpCode = Math.floor(100000 + Math.random() * 900000).toString();
->>>>>>> a29548e5749e0ca338d3f7775b1a5a6c6f6919b7
         const expiresAt = new Date(Date.now() + 10 * 60 * 1000);
 
         await prisma.otp.create({
@@ -139,11 +126,7 @@ export const login = async (req: Request, res: Response) => {
 
         if (!user.isVerified) {
             // Generate and send OTP automatically on login attempt
-<<<<<<< HEAD
             const otpCode = randomInt(100000, 999999).toString();
-=======
-            const otpCode = Math.floor(100000 + Math.random() * 900000).toString();
->>>>>>> a29548e5749e0ca338d3f7775b1a5a6c6f6919b7
             const expiresAt = new Date(Date.now() + 10 * 60 * 1000);
             await prisma.otp.create({ data: { email, code: otpCode, expiresAt } });
             await sendOtpEmail(email, otpCode);
@@ -156,11 +139,7 @@ export const login = async (req: Request, res: Response) => {
 
         // ADMIN 2FA: Enforce OTP for all Admin logins
         if (user.role === 'ADMIN') {
-<<<<<<< HEAD
             const otpCode = randomInt(100000, 999999).toString();
-=======
-            const otpCode = Math.floor(100000 + Math.random() * 900000).toString();
->>>>>>> a29548e5749e0ca338d3f7775b1a5a6c6f6919b7
             const expiresAt = new Date(Date.now() + 10 * 60 * 1000);
             await prisma.otp.create({ data: { email, code: otpCode, expiresAt } });
             await sendOtpEmail(email, otpCode);
@@ -182,11 +161,7 @@ export const login = async (req: Request, res: Response) => {
         const deviceFingerprint = providedFingerprint || generateDeviceFingerprint();
         const tokenPayload = { userId: user.id, role: user.role };
         const { accessToken, refreshToken } = generateTokens(tokenPayload);
-<<<<<<< HEAD
         const refreshTokenHash = await bcrypt.hash(refreshToken, 10);
-=======
->>>>>>> a29548e5749e0ca338d3f7775b1a5a6c6f6919b7
-
         // Check if a session already exists for this device
         const existingSession = await prisma.session.findFirst({
             where: { userId: user.id, deviceFingerprint }
@@ -196,11 +171,7 @@ export const login = async (req: Request, res: Response) => {
             await prisma.session.update({
                 where: { id: existingSession.id },
                 data: {
-<<<<<<< HEAD
                     tokenHash: refreshTokenHash,
-=======
-                    tokenHash: refreshToken,
->>>>>>> a29548e5749e0ca338d3f7775b1a5a6c6f6919b7
                     isActive: true, // Reactivate if it was logged out
                     lastActiveAt: new Date(),
                     expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000), // 7 days
@@ -210,11 +181,7 @@ export const login = async (req: Request, res: Response) => {
             await prisma.session.create({
                 data: {
                     userId: user.id,
-<<<<<<< HEAD
                     tokenHash: refreshTokenHash,
-=======
-                    tokenHash: refreshToken,
->>>>>>> a29548e5749e0ca338d3f7775b1a5a6c6f6919b7
                     deviceFingerprint,
                     isActive: true,
                     expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000), // 7 days
@@ -262,19 +229,11 @@ export const verifyLogin2fa = async (req: Request, res: Response) => {
         const deviceFingerprint = providedFingerprint || generateDeviceFingerprint();
         const tokenPayload = { userId: user.id, role: user.role };
         const { accessToken, refreshToken } = generateTokens(tokenPayload);
-<<<<<<< HEAD
         const refreshTokenHash = await bcrypt.hash(refreshToken, 10);
-=======
->>>>>>> a29548e5749e0ca338d3f7775b1a5a6c6f6919b7
-
         await prisma.session.create({
             data: {
                 userId: user.id,
-<<<<<<< HEAD
                 tokenHash: refreshTokenHash,
-=======
-                tokenHash: refreshToken,
->>>>>>> a29548e5749e0ca338d3f7775b1a5a6c6f6919b7
                 deviceFingerprint,
                 isActive: true,
                 expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
@@ -284,6 +243,7 @@ export const verifyLogin2fa = async (req: Request, res: Response) => {
         res.json({
             message: '2FA Verified',
             accessToken,
+            refreshToken, // Include refresh token as well
             user: { id: user.id, email: user.email, name: user.name, role: user.role },
         });
     } catch (error) {
@@ -296,8 +256,6 @@ export const logout = async (req: AuthRequest, res: Response) => {
     try {
         const userId = req.user?.userId;
         if (userId) {
-            // Ideally we should invalidate the specific session matching the token
-            // For now, we invalidate all for the user to be safe/simple
             await prisma.session.updateMany({
                 where: { userId, isActive: true },
                 data: { isActive: false },
@@ -320,7 +278,6 @@ export const getMe = async (req: AuthRequest, res: Response) => {
     } catch (error) {
         res.status(500).json({ message: 'Server error' });
     }
-<<<<<<< HEAD
 };
 
 export const updateProfile = async (req: AuthRequest, res: Response) => {
@@ -344,9 +301,6 @@ export const updateProfile = async (req: AuthRequest, res: Response) => {
         res.status(500).json({ message: 'Server error' });
     }
 };
-=======
-}
->>>>>>> a29548e5749e0ca338d3f7775b1a5a6c6f6919b7
 
 export const getSessions = async (req: AuthRequest, res: Response) => {
     try {
@@ -359,7 +313,6 @@ export const getSessions = async (req: AuthRequest, res: Response) => {
     } catch (error) {
         res.status(500).json({ message: 'Server error' });
     }
-<<<<<<< HEAD
 };
 
 export const revokeSession = async (req: AuthRequest, res: Response) => {
@@ -386,9 +339,6 @@ export const revokeSession = async (req: AuthRequest, res: Response) => {
         res.status(500).json({ message: 'Server error' });
     }
 };
-=======
-}
->>>>>>> a29548e5749e0ca338d3f7775b1a5a6c6f6919b7
 
 export const listUsers = async (req: AuthRequest, res: Response) => {
     try {
@@ -400,11 +350,7 @@ export const listUsers = async (req: AuthRequest, res: Response) => {
     } catch (error) {
         res.status(500).json({ message: 'Server error' });
     }
-<<<<<<< HEAD
 };
-=======
-}
->>>>>>> a29548e5749e0ca338d3f7775b1a5a6c6f6919b7
 
 export const requestPasswordChange = async (req: AuthRequest, res: Response) => {
     try {
@@ -421,13 +367,7 @@ export const requestPasswordChange = async (req: AuthRequest, res: Response) => 
             return res.status(401).json({ message: 'Current password is incorrect' });
         }
 
-<<<<<<< HEAD
-        // Generate OTP: Cryptographically secure
         const otpCode = randomInt(100000, 999999).toString();
-=======
-        // Generate OTP
-        const otpCode = Math.floor(100000 + Math.random() * 900000).toString();
->>>>>>> a29548e5749e0ca338d3f7775b1a5a6c6f6919b7
         const expiresAt = new Date(Date.now() + 10 * 60 * 1000); // 10 minutes
 
         await prisma.otp.create({
@@ -438,10 +378,8 @@ export const requestPasswordChange = async (req: AuthRequest, res: Response) => 
             },
         });
 
-        // Send Email
         await sendOtpEmail(user.email, otpCode);
 
-        // Create Notification
         await createNotification(user.id, 'Password Change OTP', 'A verification code for your password change has been sent to your email.', 'WARNING');
 
         res.json({ message: 'Verification code sent to your email' });
@@ -485,7 +423,6 @@ export const completePasswordChange = async (req: AuthRequest, res: Response) =>
         res.status(500).json({ message: 'Server error' });
     }
 };
-<<<<<<< HEAD
 
 export const deleteUser = async (req: AuthRequest, res: Response) => {
     console.log(`[AUTH] Purge request received for UID: ${req.params.id}`);
@@ -532,5 +469,3 @@ export const updateUserRole = async (req: AuthRequest, res: Response) => {
         res.status(500).json({ message: 'Failed to update personnel status.' });
     }
 };
-=======
->>>>>>> a29548e5749e0ca338d3f7775b1a5a6c6f6919b7

@@ -124,7 +124,6 @@ export const getPackage = async (req: AuthRequest, res: Response) => {
         res.status(500).json({ message: 'Server error' });
     }
 };
-<<<<<<< HEAD
 export const deletePackage = async (req: AuthRequest, res: Response) => {
     try {
         const { id } = req.params as { id: string };
@@ -159,5 +158,3 @@ export const updatePackage = async (req: AuthRequest, res: Response) => {
         res.status(500).json({ message: 'Failed to update package details' });
     }
 }
-=======
->>>>>>> a29548e5749e0ca338d3f7775b1a5a6c6f6919b7
