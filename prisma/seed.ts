@@ -9,7 +9,11 @@ async function main() {
         where: { email: 'admin@govAlerts.io' },
         update: {},
         create: {
+<<<<<<< HEAD
             email: 'fwharish@gmail.com',
+=======
+            email: 'admin@govAlerts.io',
+>>>>>>> a29548e5749e0ca338d3f7775b1a5a6c6f6919b7
             name: 'Admin User',
             passwordHash,
             role: 'ADMIN',

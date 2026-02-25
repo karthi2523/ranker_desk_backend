@@ -23,6 +23,7 @@ export const authenticate = async (req: AuthRequest, res: Response, next: NextFu
         return res.status(401).json({ message: 'Unauthorized: Invalid or expired token' });
     }
 
+<<<<<<< HEAD
     // Check if user has an active session
     const activeSession = await prisma.session.findFirst({
         where: { userId: payload.userId, isActive: true, expiresAt: { gt: new Date() } }
@@ -31,6 +32,11 @@ export const authenticate = async (req: AuthRequest, res: Response, next: NextFu
     if (!activeSession) {
         return res.status(401).json({ message: 'Unauthorized: Session invalidated or expired' });
     }
+=======
+    // Optional: Check if user still exists or is banned
+    // const user = await prisma.user.findUnique({ where: { id: payload.userId } });
+    // if (!user) return res.status(401).json({ message: 'User not found' });
+>>>>>>> a29548e5749e0ca338d3f7775b1a5a6c6f6919b7
 
     req.user = payload;
     next();
