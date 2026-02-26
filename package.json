@@ -8,7 +8,7 @@
   },
   "scripts": {
     "test": "echo \"Error: no test specified\" && exit 1",
-    "dev": "cross-env TS_NODE_TRANSPILE_ONLY=true nodemon src/index.ts"
+    "dev": "cross-env NODE_ENV=development TS_NODE_TRANSPILE_ONLY=true nodemon src/index.ts"
   },
   "keywords": [],
   "author": "",

@@ -103,7 +103,7 @@ model Order {
   status     String   @default("COMPLETED") // PENDING, COMPLETED, FAILED
   createdAt  DateTime @default(now())
 
-  user       User     @relation(fields: [userId], references: [id])
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
   material   Material? @relation(fields: [materialId], references: [id])
   package    Package?  @relation(fields: [packageId], references: [id])
 }

@@ -10,21 +10,28 @@ import rateLimit from 'express-rate-limit';
 dotenv.config();
 
 const app = express();
+const PORT = process.env.PORT || 4000;
 
+const isDev = process.env.NODE_ENV === 'development';
+
+if (isDev) {
+    console.log('[DEV] Rate limiting DISABLED — all requests pass through freely.');
+}
+
+// Rate limiting — skip entirely in development (no window accumulation, safe for hot reload)
 const authLimiter = rateLimit({
-    windowMs: 15 * 60 * 1000, // 15 minutes
-    max: 100, // Limit each IP to 100 requests per windowMs (increased from 20)
+    windowMs: 15 * 60 * 1000,
+    max: 100,
+    skip: () => isDev,
     message: { message: 'Too many authentication attempts, please try again later.' },
     standardHeaders: true,
     legacyHeaders: false,
 });
-// const prisma = new PrismaClient(); // Removed local instantiation
-
-const PORT = process.env.PORT || 4000;
 
 const generalLimiter = rateLimit({
     windowMs: 15 * 60 * 1000,
-    max: 100,
+    max: 500,
+    skip: () => isDev,
     message: { message: 'Too many requests, please try again later.' },
     standardHeaders: true,
     legacyHeaders: false,
