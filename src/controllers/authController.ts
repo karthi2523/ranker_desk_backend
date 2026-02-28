@@ -306,7 +306,7 @@ export const getSessions = async (req: AuthRequest, res: Response) => {
     try {
         const userId = req.user?.userId;
         const sessions = await prisma.session.findMany({
-            where: { userId },
+            where: { userId, isActive: true },
             orderBy: { lastActiveAt: 'desc' }
         });
         res.json(sessions);
