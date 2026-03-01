@@ -311,3 +311,48 @@ export const updateMaterial = async (req: AuthRequest, res: Response) => {
         res.status(500).json({ message: 'Failed to update asset' });
     }
 }
+
+// Admin: List ALL materials (active + inactive)
+export const adminListMaterials = async (req: AuthRequest, res: Response) => {
+    try {
+        const materials = await prisma.material.findMany({
+            select: {
+                id: true,
+                title: true,
+                description: true,
+                price: true,
+                demoPath: true,
+                isActive: true,
+                createdAt: true,
+            },
+            orderBy: { createdAt: 'desc' },
+        });
+        res.json(materials);
+    } catch (error) {
+        console.error(error);
+        res.status(500).json({ message: 'Server error' });
+    }
+};
+
+// Admin: Toggle material active/inactive status
+export const toggleMaterialStatus = async (req: AuthRequest, res: Response) => {
+    try {
+        const { id } = req.params as { id: string };
+
+        const material = await prisma.material.findUnique({ where: { id } });
+        if (!material) return res.status(404).json({ message: 'Material not found' });
+
+        const updated = await prisma.material.update({
+            where: { id },
+            data: { isActive: !material.isActive },
+        });
+
+        res.json({
+            message: `Material is now ${updated.isActive ? 'active' : 'inactive'}`,
+            isActive: updated.isActive,
+        });
+    } catch (error) {
+        console.error(error);
+        res.status(500).json({ message: 'Failed to toggle material status' });
+    }
+};

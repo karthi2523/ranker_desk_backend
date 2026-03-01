@@ -30,6 +30,7 @@
     "pdf-lib": "^1.17.1",
     "pg": "^8.18.0",
     "range-parser": "^1.2.1",
+    "razorpay": "^2.9.6",
     "uuid": "^13.0.0"
   },
   "devDependencies": {

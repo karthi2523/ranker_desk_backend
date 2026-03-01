@@ -39,8 +39,23 @@ const generalLimiter = rateLimit({
 
 // Middleware
 app.use(cors({
-    origin: 'http://localhost:3000',
-    credentials: true
+    origin: function (origin, callback) {
+        // Allow requests with no origin (like mobile apps or curl requests)
+        if (!origin) return callback(null, true);
+
+        // Allow localhost, ngrok, and Vercel deployments
+        if (
+            origin.startsWith('http://localhost') ||
+            origin.includes('ngrok-free.dev') ||
+            origin.includes('vercel.app')
+        ) {
+            return callback(null, true);
+        }
+
+        callback(new Error('Not allowed by CORS'));
+    },
+    credentials: true,
+    allowedHeaders: ['Content-Type', 'Authorization', 'ngrok-skip-browser-warning']
 }));
 app.use(generalLimiter);
 app.use(helmet());
@@ -59,6 +74,7 @@ import materialRoutes from './routes/materialRoutes';
 import orderRoutes from './routes/orderRoutes';
 import packageRoutes from './routes/packageRoutes';
 import notificationRoutes from './routes/notificationRoutes';
+import paymentRoutes from './routes/paymentRoutes';
 
 app.get('/', (req, res) => {
     res.json({ message: 'All Government Alerts Backend Secure' });
@@ -69,8 +85,9 @@ app.use('/api/materials', materialRoutes);
 app.use('/api/packages', packageRoutes);
 app.use('/api/orders', orderRoutes);
 app.use('/api/notifications', notificationRoutes);
+app.use('/api/payment', paymentRoutes);
 
 // Start Server
-app.listen(PORT, () => {
+app.listen(PORT as number, '0.0.0.0', () => {
     console.log(`Server running on port ${PORT}`);
 });
