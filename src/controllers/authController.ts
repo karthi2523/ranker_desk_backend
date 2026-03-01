@@ -235,8 +235,9 @@ export const verifyLogin2fa = async (req: Request, res: Response) => {
             return res.status(400).json({ message: 'Invalid or expired OTP' });
         }
 
-        // Clean up OTPs
-        await prisma.otp.deleteMany({ where: { email } });
+        // NOTE: We don't delete the OTP here yet. 
+        // If the session check below fails (403), the user needs to try again with the SAME code.
+        // We only delete it after successful login.
 
         // SINGLE SESSION ENFORCEMENT: Prevent login if active session exists on another device
         const { forceLogin } = req.body;
@@ -264,20 +265,41 @@ export const verifyLogin2fa = async (req: Request, res: Response) => {
         const tokenPayload = { userId: user.id, role: user.role };
         const { accessToken, refreshToken } = generateTokens(tokenPayload);
         const refreshTokenHash = await bcrypt.hash(refreshToken, 10);
-        await prisma.session.create({
-            data: {
-                userId: user.id,
-                tokenHash: refreshTokenHash,
-                deviceFingerprint,
-                isActive: true,
-                expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
-            },
+
+        // Check if a session already exists for this device (Same logic as login)
+        const existingSession = await prisma.session.findFirst({
+            where: { userId: user.id, deviceFingerprint }
         });
+
+        if (existingSession) {
+            await prisma.session.update({
+                where: { id: existingSession.id },
+                data: {
+                    tokenHash: refreshTokenHash,
+                    isActive: true,
+                    lastActiveAt: new Date(),
+                    expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
+                }
+            });
+        } else {
+            await prisma.session.create({
+                data: {
+                    userId: user.id,
+                    tokenHash: refreshTokenHash,
+                    deviceFingerprint,
+                    isActive: true,
+                    expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
+                },
+            });
+        }
+
+        // ONLY NOW: Clean up OTPs since login is finalized
+        await prisma.otp.deleteMany({ where: { email } });
 
         res.json({
             message: '2FA Verified',
             accessToken,
-            refreshToken, // Include refresh token as well
+            refreshToken,
             user: { id: user.id, email: user.email, name: user.name, role: user.role },
         });
     } catch (error) {
