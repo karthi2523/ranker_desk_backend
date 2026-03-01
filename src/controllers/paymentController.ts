@@ -5,10 +5,17 @@ import prisma from '../utils/prisma';
 import { AuthRequest } from '../middleware/auth';
 import { createNotification } from './notificationController';
 
-const razorpay = new Razorpay({
-    key_id: process.env.RAZORPAY_KEY_ID!,
-    key_secret: process.env.RAZORPAY_KEY_SECRET!,
-});
+// Lazy initialization of Razorpay to prevent crash if env vars are missing during early module load
+const getRazorpay = () => {
+    const key_id = process.env.RAZORPAY_KEY_ID;
+    const key_secret = process.env.RAZORPAY_KEY_SECRET;
+
+    if (!key_id || !key_secret) {
+        throw new Error('RAZORPAY_KEY_ID or RAZORPAY_KEY_SECRET is missing in environment variables');
+    }
+
+    return new Razorpay({ key_id, key_secret });
+};
 
 /**
  * STEP 1: Create a Razorpay order.
@@ -54,7 +61,7 @@ export const createPaymentOrder = async (req: AuthRequest, res: Response) => {
         // Razorpay amounts are in paise (INR * 100)
         const amountInPaise = Math.round(itemPrice * 100);
 
-        const razorpayOrder = await razorpay.orders.create({
+        const razorpayOrder = await getRazorpay().orders.create({
             amount: amountInPaise,
             currency: 'INR',
             receipt: `receipt_${Date.now()}`,
