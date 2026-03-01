@@ -239,21 +239,29 @@ export const verifyLogin2fa = async (req: Request, res: Response) => {
         // If the session check below fails (403), the user needs to try again with the SAME code.
         // We only delete it after successful login.
 
-        // SINGLE SESSION ENFORCEMENT: Prevent login if active session exists on another device
+        // SINGLE SESSION ENFORCEMENT
         const { forceLogin } = req.body;
+
+        console.log(`[AUTH] 2FA Verify for ${email}. forceLogin: ${forceLogin}, fingerprint: ${providedFingerprint}`);
+
         const activeSessions = await prisma.session.findMany({
             where: { userId: user.id, isActive: true },
         });
 
+        console.log(`[AUTH] Found ${activeSessions.length} active sessions.`);
+
         const otherDeviceActive = activeSessions.find(s => s.deviceFingerprint !== providedFingerprint);
 
         if (otherDeviceActive) {
+            console.log(`[AUTH] Other device active: ${otherDeviceActive.deviceFingerprint}`);
             if (!forceLogin) {
+                console.log(`[AUTH] Blocking login - active session exists.`);
                 return res.status(403).json({
                     message: 'Account is already logged in on another device.',
                     activeSessionExists: true
                 });
             }
+            console.log(`[AUTH] forceLogin is TRUE. Terminating other sessions...`);
             // User explicitly chose to kick all other sessions
             await prisma.session.updateMany({
                 where: { userId: user.id, isActive: true },
