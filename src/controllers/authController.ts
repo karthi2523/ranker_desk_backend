@@ -239,6 +239,7 @@ export const verifyLogin2fa = async (req: Request, res: Response) => {
         await prisma.otp.deleteMany({ where: { email } });
 
         // SINGLE SESSION ENFORCEMENT: Prevent login if active session exists on another device
+        const { forceLogin } = req.body;
         const activeSessions = await prisma.session.findMany({
             where: { userId: user.id, isActive: true },
         });
@@ -246,9 +247,16 @@ export const verifyLogin2fa = async (req: Request, res: Response) => {
         const otherDeviceActive = activeSessions.find(s => s.deviceFingerprint !== providedFingerprint);
 
         if (otherDeviceActive) {
-            return res.status(403).json({
-                message: 'Account is already logged in on another device. Please log out of all other devices first.',
-                activeSessionExists: true
+            if (!forceLogin) {
+                return res.status(403).json({
+                    message: 'Account is already logged in on another device.',
+                    activeSessionExists: true
+                });
+            }
+            // User explicitly chose to kick all other sessions
+            await prisma.session.updateMany({
+                where: { userId: user.id, isActive: true },
+                data: { isActive: false },
             });
         }
 
