@@ -47,7 +47,8 @@ app.use(cors({
         if (
             origin.startsWith('http://localhost') ||
             origin.includes('ngrok-free.dev') ||
-            origin.includes('vercel.app')
+            origin.includes('vercel.app') ||
+            origin.includes('rankerdesk.com')
         ) {
             return callback(null, true);
         }
