@@ -22,7 +22,7 @@ export const register = async (req: Request, res: Response) => {
 
         const passwordHash = await bcrypt.hash(password, 10);
         const user = await prisma.user.create({
-            data: { email, passwordHash, name },
+            data: { email, passwordHash, name, phone },
         });
 
         // Generate OTP: Cryptographically secure
@@ -211,7 +211,7 @@ export const login = async (req: Request, res: Response) => {
             message: 'Login successful',
             accessToken,
             refreshToken,
-            user: { id: user.id, email: user.email, name: user.name, role: user.role },
+            user: { id: user.id, email: user.email, name: user.name, phone: user.phone, role: user.role },
         });
     } catch (error) {
         console.error(error);
@@ -308,7 +308,7 @@ export const verifyLogin2fa = async (req: Request, res: Response) => {
             message: '2FA Verified',
             accessToken,
             refreshToken,
-            user: { id: user.id, email: user.email, name: user.name, role: user.role },
+            user: { id: user.id, email: user.email, name: user.name, phone: user.phone, role: user.role },
         });
     } catch (error) {
         console.error(error);
@@ -336,7 +336,7 @@ export const getMe = async (req: AuthRequest, res: Response) => {
         const userId = req.user?.userId;
         const user = await prisma.user.findUnique({
             where: { id: userId },
-            select: { id: true, email: true, name: true, role: true }
+            select: { id: true, email: true, name: true, phone: true, role: true }
         });
         res.json(user);
     } catch (error) {
