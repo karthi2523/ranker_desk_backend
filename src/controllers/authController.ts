@@ -347,7 +347,7 @@ export const getMe = async (req: AuthRequest, res: Response) => {
 export const updateProfile = async (req: AuthRequest, res: Response) => {
     try {
         const userId = req.user?.userId;
-        const { name } = req.body;
+        const { name, phone } = req.body;
 
         if (!name) {
             return res.status(400).json({ message: 'Name is required' });
@@ -355,8 +355,8 @@ export const updateProfile = async (req: AuthRequest, res: Response) => {
 
         const updatedUser = await prisma.user.update({
             where: { id: userId },
-            data: { name },
-            select: { id: true, email: true, name: true, role: true }
+            data: { name, phone },
+            select: { id: true, email: true, name: true, phone: true, role: true }
         });
 
         res.json({ message: 'Profile updated successfully', user: updatedUser });
