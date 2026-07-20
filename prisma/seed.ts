@@ -4,7 +4,7 @@ import bcrypt from 'bcryptjs'
 async function main() {
     const admins = [
         { email: 'karthikarthi28525@gmail.com', name: 'Karthi', password: 'Karthi@1718' },
-        { email: 'akanandcs75@gmail.com', name: 'Akanand', password: 'password123' },
+
         { email: 'chandrasekhargollaprolu@gmail.com', name: 'Chandrasekhar', password: 'material@123' },
     ]
 

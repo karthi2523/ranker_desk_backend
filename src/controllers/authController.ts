@@ -1,6 +1,6 @@
 import { Request, Response } from 'express';
 import bcrypt from 'bcryptjs';
-import { PrismaClient } from '@prisma/client';
+
 import prisma from '../utils/prisma';
 import { generateTokens, generateDeviceFingerprint } from '../utils/jwt';
 import { AuthRequest } from '../middleware/auth';
@@ -158,7 +158,7 @@ export const login = async (req: Request, res: Response) => {
         });
 
         // Ensure we only block if the active session is actually from a DIFFERENT device.
-        const otherDeviceActive = activeSessions.find(s => s.deviceFingerprint !== providedFingerprint);
+        const otherDeviceActive = activeSessions.find((s: any) => s.deviceFingerprint !== providedFingerprint);
 
         if (otherDeviceActive) {
             if (!forceLogin) {
@@ -250,7 +250,7 @@ export const verifyLogin2fa = async (req: Request, res: Response) => {
 
         console.log(`[AUTH] Found ${activeSessions.length} active sessions.`);
 
-        const otherDeviceActive = activeSessions.find(s => s.deviceFingerprint !== providedFingerprint);
+        const otherDeviceActive = activeSessions.find((s: any) => s.deviceFingerprint !== providedFingerprint);
 
         if (otherDeviceActive) {
             console.log(`[AUTH] Other device active: ${otherDeviceActive.deviceFingerprint}`);
