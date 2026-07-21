@@ -59,9 +59,12 @@ app.use(cors({
     allowedHeaders: ['Content-Type', 'Authorization', 'ngrok-skip-browser-warning']
 }));
 app.use(generalLimiter);
-app.use(helmet());
+app.use(helmet({ crossOriginResourcePolicy: false })); // Allow cross-origin images
 app.use(morgan('dev'));
 app.use(express.json());
+
+import path from 'path';
+app.use('/storage/public', express.static(path.join(__dirname, '../storage/public')));
 
 // Request logger for debugging
 app.use((req, res, next) => {
@@ -76,6 +79,7 @@ import orderRoutes from './routes/orderRoutes';
 import packageRoutes from './routes/packageRoutes';
 import notificationRoutes from './routes/notificationRoutes';
 import paymentRoutes from './routes/paymentRoutes';
+import securityRoutes from './routes/securityRoutes';
 
 app.get('/', (req, res) => {
     res.json({ message: 'All Government Alerts Backend Secure' });
@@ -87,6 +91,7 @@ app.use('/api/packages', packageRoutes);
 app.use('/api/orders', orderRoutes);
 app.use('/api/notifications', notificationRoutes);
 app.use('/api/payment', paymentRoutes);
+app.use('/api/security', securityRoutes);
 
 // Start Server
 app.listen(PORT as number, '0.0.0.0', () => {

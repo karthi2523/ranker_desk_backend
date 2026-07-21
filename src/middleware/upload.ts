@@ -11,8 +11,10 @@ const storage = multer.diskStorage({
         let uploadPath = STORAGE_ROOT;
         if (file.fieldname === 'secureFile') {
             uploadPath = path.join(STORAGE_ROOT, 'secure');
-        } else if (file.fieldname === 'demoFile') {
+        } else if (file.fieldname === 'demoFile' || file.fieldname === 'thumbnail') {
             uploadPath = path.join(STORAGE_ROOT, 'public');
+        } else if (file.fieldname === 'files') {
+            uploadPath = path.join(STORAGE_ROOT, 'packages');
         }
 
         // Ensure dir exists
@@ -30,15 +32,23 @@ const storage = multer.diskStorage({
 });
 
 const fileFilter = (req: any, file: Express.Multer.File, cb: multer.FileFilterCallback) => {
-    if (file.mimetype === 'application/pdf') {
+    const allowedMimeTypes = [
+        'application/pdf',
+        'image/jpeg', 'image/png', 'image/webp',
+        'video/mp4', 'video/quicktime',
+        'audio/mpeg', 'audio/wav',
+        'application/zip', 'application/x-zip-compressed'
+    ];
+
+    if (allowedMimeTypes.includes(file.mimetype)) {
         cb(null, true);
     } else {
-        cb(new Error('Only PDF files are allowed!'));
+        cb(new Error(`File type ${file.mimetype} is not allowed!`));
     }
 };
 
 export const upload = multer({
     storage: storage,
     fileFilter: fileFilter,
-    limits: { fileSize: 500 * 1024 * 1024 } // 500MB limit
+    limits: { fileSize: 1024 * 1024 * 1024 } // 1GB limit for videos
 });

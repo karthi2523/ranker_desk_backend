@@ -21,6 +21,7 @@ model User {
   sessions      Session[]
   orders        Order[]
   notifications Notification[]
+  securityEvents SecurityEvent[]
 }
 
 model Notification {
@@ -76,12 +77,17 @@ model Package {
   title       String
   description String?
   price       Float
+  category    String?
+  thumbnail   String?
+  tags        String[] // PostgreSQL string array
+  visibility  String   @default("PUBLIC") // PUBLIC, PRIVATE, DRAFT
   isActive    Boolean  @default(true)
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 
   orders           Order[]
-  packageMaterials PackageMaterial[] // Link to junction table
+  packageMaterials PackageMaterial[] // Legacy/standalone
+  packageFiles     PackageFile[]     // Direct files
 }
 
 model PackageMaterial {
@@ -107,4 +113,30 @@ model Order {
   user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
   material   Material? @relation(fields: [materialId], references: [id])
   package    Package?  @relation(fields: [packageId], references: [id])
+}
+
+model SecurityEvent {
+  id        String   @id @default(uuid())
+  userId    String
+  eventType String   // e.g., "DEV_TOOLS_DETECTED", "CLIPBOARD_COPY_ATTEMPT"
+  metadata  Json?    // Store IP, browser info, etc.
+  createdAt DateTime @default(now())
+
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model PackageFile {
+  id               String   @id @default(uuid())
+  packageId        String
+  displayName      String
+  originalFilename String
+  mimeType         String
+  fileSize         Int
+  storagePath      String
+  previewPath      String?
+  sortOrder        Int      @default(0)
+  uploadedBy       String?
+  createdAt        DateTime @default(now())
+
+  package          Package  @relation(fields: [packageId], references: [id], onDelete: Cascade)
 }
