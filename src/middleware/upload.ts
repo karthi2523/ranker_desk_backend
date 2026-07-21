@@ -11,10 +11,12 @@ const storage = multer.diskStorage({
         let uploadPath = STORAGE_ROOT;
         if (file.fieldname === 'secureFile') {
             uploadPath = path.join(STORAGE_ROOT, 'secure');
-        } else if (file.fieldname === 'demoFile' || file.fieldname === 'thumbnail') {
+        } else if (file.fieldname === 'demoFile') {
             uploadPath = path.join(STORAGE_ROOT, 'public');
+        } else if (file.fieldname === 'thumbnail') {
+            uploadPath = path.join(STORAGE_ROOT, 'packages', 'thumbnails');
         } else if (file.fieldname === 'files') {
-            uploadPath = path.join(STORAGE_ROOT, 'packages');
+            uploadPath = path.join(STORAGE_ROOT, 'packages', 'files');
         }
 
         // Ensure dir exists

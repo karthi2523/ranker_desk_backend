@@ -3,11 +3,12 @@ import prisma from '../utils/prisma';
 import { AuthRequest } from '../middleware/auth';
 import { broadcastNotification } from './notificationController';
 import path from 'path';
+import fs from 'fs';
 
 export const listPackages = async (req: Request, res: Response) => {
     try {
         const packages = await prisma.package.findMany({
-            where: { isActive: true, visibility: { in: ['PUBLIC', 'PRIVATE'] } }, // Example, adjust if needed
+            where: { isActive: true, visibility: { in: ['PUBLIC', 'PRIVATE'] } },
             select: {
                 id: true,
                 title: true,
@@ -18,10 +19,8 @@ export const listPackages = async (req: Request, res: Response) => {
                 tags: true,
                 visibility: true,
                 createdAt: true,
-                packageFiles: {
-                    select: { id: true, displayName: true, mimeType: true }
-                }
             },
+            orderBy: { createdAt: 'desc' }
         });
         res.json(packages);
     } catch (error) {
@@ -30,32 +29,31 @@ export const listPackages = async (req: Request, res: Response) => {
     }
 };
 
-import fs from 'fs';
-
 export const createPackage = async (req: AuthRequest, res: Response) => {
     const filesUploaded = req.files as { [fieldname: string]: Express.Multer.File[] };
     const thumbnailFile = filesUploaded?.thumbnail?.[0];
     const packageFilesUploaded = filesUploaded?.files || [];
 
     try {
-        const { title, description, price, category, tags, visibility, materialIds, fileMetadata } = req.body;
+        const { title, description, price, category, tags, visibility, fileMetadata } = req.body;
 
         if (!title || !price) {
             return res.status(400).json({ message: 'Title and price are required' });
         }
 
-        // Parse JSON arrays if sent as strings (from FormData)
-        let parsedMaterialIds: string[] = [];
-        if (materialIds) parsedMaterialIds = typeof materialIds === 'string' ? JSON.parse(materialIds) : materialIds;
+        if (packageFilesUploaded.length === 0) {
+            return res.status(400).json({ message: 'At least one file must be uploaded' });
+        }
+
+        let parsedTags: string[] = [];
+        if (tags) parsedTags = typeof tags === 'string' ? JSON.parse(tags) : tags;
 
         let parsedFileMetadata: any[] = [];
         if (fileMetadata) parsedFileMetadata = typeof fileMetadata === 'string' ? JSON.parse(fileMetadata) : fileMetadata;
 
-        const thumbnailPath = thumbnailFile ? `/storage/public/${thumbnailFile.filename}` : null;
+        const thumbnailPath = thumbnailFile ? `/storage/packages/thumbnails/${thumbnailFile.filename}` : null;
 
-        // Prisma Transaction
         const newPackage = await prisma.$transaction(async (tx) => {
-            // 1. Create Package
             const pkg = await tx.package.create({
                 data: {
                     title,
@@ -63,43 +61,35 @@ export const createPackage = async (req: AuthRequest, res: Response) => {
                     price: parseFloat(price),
                     category: category || null,
                     thumbnail: thumbnailPath,
-                    tags: tags ? (typeof tags === 'string' ? JSON.parse(tags) : tags) : [],
+                    tags: parsedTags,
                     visibility: visibility || 'PUBLIC',
-                    packageMaterials: {
-                        create: parsedMaterialIds.map(id => ({ materialId: id }))
-                    }
                 }
             });
 
-            // 2. Create PackageFiles
-            if (packageFilesUploaded.length > 0) {
-                const packageFileRecords = packageFilesUploaded.map(file => {
-                    // Match file by original name to get its metadata from frontend
-                    const meta = parsedFileMetadata.find(m => m.originalFilename === file.originalname) || {};
-                    return {
-                        packageId: pkg.id,
-                        displayName: meta.displayName || file.originalname,
-                        originalFilename: file.originalname,
-                        mimeType: file.mimetype,
-                        fileSize: file.size,
-                        storagePath: `/storage/packages/${file.filename}`,
-                        sortOrder: meta.sortOrder || 0,
-                        uploadedBy: req.user?.userId
-                    };
-                });
+            const packageFileRecords = packageFilesUploaded.map(file => {
+                const meta = parsedFileMetadata.find(m => m.originalFilename === file.originalname) || {};
+                return {
+                    packageId: pkg.id,
+                    displayName: meta.displayName || file.originalname,
+                    originalFilename: file.originalname,
+                    storedFilename: file.filename,
+                    mimeType: file.mimetype,
+                    fileSize: file.size,
+                    filePath: `/storage/packages/files/${file.filename}`,
+                    sortOrder: meta.sortOrder || 0,
+                };
+            });
 
-                await tx.packageFile.createMany({
-                    data: packageFileRecords
-                });
-            }
+            await tx.packageFile.createMany({
+                data: packageFileRecords
+            });
 
             return tx.package.findUnique({
                 where: { id: pkg.id },
-                include: { packageFiles: true, packageMaterials: { include: { material: true } } }
+                include: { packageFiles: true }
             });
         });
 
-        // Broadcast Notification
         await broadcastNotification(
             'New Complete Package!',
             `Check out the new package: ${title} in the store!`,
@@ -110,7 +100,6 @@ export const createPackage = async (req: AuthRequest, res: Response) => {
     } catch (error) {
         console.error("Error creating package:", error);
 
-        // Rollback Cleanup: delete physically uploaded files
         if (thumbnailFile) {
             fs.unlink(thumbnailFile.path, () => {});
         }
@@ -135,20 +124,13 @@ export const getPackage = async (req: AuthRequest, res: Response) => {
             where: { id },
             include: {
                 packageFiles: {
-                    orderBy: { sortOrder: 'asc' }
-                },
-                packageMaterials: {
-                    include: {
-                        material: {
-                            select: {
-                                id: true,
-                                title: true,
-                                description: true,
-                                price: true,
-                                demoPath: true,
-                                // Secure path is intentionally excluded here to prevent leaks
-                            }
-                        }
+                    orderBy: { sortOrder: 'asc' },
+                    select: {
+                        id: true,
+                        displayName: true,
+                        mimeType: true,
+                        fileSize: true,
+                        sortOrder: true
                     }
                 }
             }
@@ -156,7 +138,6 @@ export const getPackage = async (req: AuthRequest, res: Response) => {
 
         if (!pkg) return res.status(404).json({ message: 'Package not found' });
 
-        // Check access
         const order = await prisma.order.findFirst({
             where: { userId, packageId: id, status: 'COMPLETED' },
         });
@@ -165,6 +146,7 @@ export const getPackage = async (req: AuthRequest, res: Response) => {
 
         res.json({
             ...pkg,
+            files: pkg.packageFiles, // map packageFiles to files for response
             hasAccess,
         });
 
@@ -173,40 +155,147 @@ export const getPackage = async (req: AuthRequest, res: Response) => {
         res.status(500).json({ message: 'Server error' });
     }
 };
+
+export const updatePackage = async (req: AuthRequest, res: Response) => {
+    const filesUploaded = req.files as { [fieldname: string]: Express.Multer.File[] };
+    const thumbnailFile = filesUploaded?.thumbnail?.[0];
+    const packageFilesUploaded = filesUploaded?.files || [];
+
+    try {
+        const { id } = req.params as { id: string };
+        const { title, description, price, category, tags, visibility, fileMetadata, filesToDelete } = req.body;
+
+        const existingPackage = await prisma.package.findUnique({
+            where: { id },
+            include: { packageFiles: true }
+        });
+
+        if (!existingPackage) {
+            return res.status(404).json({ message: 'Package not found' });
+        }
+
+        let parsedTags = existingPackage.tags;
+        if (tags) parsedTags = typeof tags === 'string' ? JSON.parse(tags) : tags;
+
+        let thumbnailPath = existingPackage.thumbnail;
+        if (thumbnailFile) {
+            thumbnailPath = `/storage/packages/thumbnails/${thumbnailFile.filename}`;
+            if (existingPackage.thumbnail) {
+                const oldThumbPath = path.join(__dirname, '../../', existingPackage.thumbnail);
+                if (fs.existsSync(oldThumbPath)) fs.unlinkSync(oldThumbPath);
+            }
+        }
+
+        const updatedPackage = await prisma.$transaction(async (tx) => {
+            const pkg = await tx.package.update({
+                where: { id },
+                data: {
+                    title: title || existingPackage.title,
+                    description: description !== undefined ? description : existingPackage.description,
+                    price: price ? parseFloat(price) : existingPackage.price,
+                    category: category !== undefined ? category : existingPackage.category,
+                    visibility: visibility || existingPackage.visibility,
+                    tags: parsedTags,
+                    thumbnail: thumbnailPath,
+                }
+            });
+
+            // Handle file deletions
+            let parsedFilesToDelete: string[] = [];
+            if (filesToDelete) {
+                parsedFilesToDelete = typeof filesToDelete === 'string' ? JSON.parse(filesToDelete) : filesToDelete;
+            }
+
+            if (parsedFilesToDelete.length > 0) {
+                const filesToRemove = await tx.packageFile.findMany({
+                    where: { id: { in: parsedFilesToDelete }, packageId: id }
+                });
+
+                // Delete physical files
+                for (const oldFile of filesToRemove) {
+                    if (oldFile.filePath) {
+                        const oldFilePath = path.join(__dirname, '../../', oldFile.filePath);
+                        if (fs.existsSync(oldFilePath) && fs.statSync(oldFilePath).isFile()) {
+                            fs.unlinkSync(oldFilePath);
+                        }
+                    }
+                }
+
+                // Delete DB records
+                await tx.packageFile.deleteMany({
+                    where: { id: { in: parsedFilesToDelete }, packageId: id }
+                });
+            }
+
+            // Handle new file additions
+            if (packageFilesUploaded.length > 0) {
+                let parsedFileMetadata: any[] = [];
+                if (fileMetadata) parsedFileMetadata = typeof fileMetadata === 'string' ? JSON.parse(fileMetadata) : fileMetadata;
+
+                const packageFileRecords = packageFilesUploaded.map(file => {
+                    const meta = parsedFileMetadata.find(m => m.originalFilename === file.originalname) || {};
+                    return {
+                        packageId: pkg.id,
+                        displayName: meta.displayName || file.originalname,
+                        originalFilename: file.originalname,
+                        storedFilename: file.filename,
+                        mimeType: file.mimetype,
+                        fileSize: file.size,
+                        filePath: `/storage/packages/files/${file.filename}`,
+                        sortOrder: meta.sortOrder || 0,
+                    };
+                });
+
+                await tx.packageFile.createMany({
+                    data: packageFileRecords
+                });
+            }
+
+            return tx.package.findUnique({
+                where: { id },
+                include: { packageFiles: true }
+            });
+        });
+
+        res.json(updatedPackage);
+    } catch (error) {
+        console.error("Error updating package:", error);
+        res.status(500).json({ message: 'Failed to update package details' });
+    }
+};
+
 export const deletePackage = async (req: AuthRequest, res: Response) => {
     try {
         const { id } = req.params as { id: string };
-        const pkg = await prisma.package.findUnique({ where: { id } });
+        const pkg = await prisma.package.findUnique({ 
+            where: { id },
+            include: { packageFiles: true }
+        });
+        
         if (!pkg) return res.status(404).json({ message: 'Package not found in registry' });
 
         await prisma.package.delete({ where: { id } });
+
+        if (pkg.thumbnail) {
+            const thumbPath = path.join(__dirname, '../../', pkg.thumbnail);
+            if (fs.existsSync(thumbPath)) fs.unlinkSync(thumbPath);
+        }
+
+        for (const file of pkg.packageFiles) {
+            if (file.filePath) {
+                const filePath = path.join(__dirname, '../../', file.filePath);
+                if (fs.existsSync(filePath) && fs.statSync(filePath).isFile()) {
+                    fs.unlinkSync(filePath);
+                }
+            }
+        }
+
         res.json({ message: 'Package purged from registry successfully' });
     } catch (error: any) {
         console.error(error);
         res.status(500).json({ message: 'Server error during package purge' });
     }
-}
-
-export const updatePackage = async (req: AuthRequest, res: Response) => {
-    try {
-        const { id } = req.params as { id: string };
-        const { title, description, price } = req.body as { title: string, description: string, price: string };
-
-        const pkg = await prisma.package.update({
-            where: { id },
-            data: {
-                title,
-                description,
-                price: parseFloat(price)
-            }
-        });
-
-        res.json(pkg);
-    } catch (error: any) {
-        console.error(error);
-        res.status(500).json({ message: 'Failed to update package details' });
-    }
-}
+};
 
 export const streamPackageFile = async (req: AuthRequest, res: Response) => {
     try {
@@ -224,7 +313,6 @@ export const streamPackageFile = async (req: AuthRequest, res: Response) => {
 
         if (!packageFile) return res.status(404).json({ message: 'File not found' });
 
-        // Check if user has access to this package
         const order = await prisma.order.findFirst({
             where: { userId, packageId: packageFile.packageId, status: 'COMPLETED' },
         });
@@ -233,14 +321,16 @@ export const streamPackageFile = async (req: AuthRequest, res: Response) => {
             return res.status(403).json({ message: 'Access denied: Package not purchased' });
         }
 
+        if (!packageFile.filePath) {
+            return res.status(404).json({ message: 'File resource missing (empty path)' });
+        }
+
         const STORAGE_ROOT = path.join(__dirname, '../../storage');
-        // The storagePath starts with `/storage/packages/`, so we need to correctly map it
-        // e.g. `/storage/packages/files-uuid.pdf` -> `../../storage/packages/files-uuid.pdf`
-        const relativePath = packageFile.storagePath.replace(/^\/storage\//, '');
+        const relativePath = packageFile.filePath.replace(/^\/storage\//, '');
         const filePath = path.join(STORAGE_ROOT, relativePath);
 
-        if (!fs.existsSync(filePath)) {
-            return res.status(404).json({ message: 'File resource missing' });
+        if (!fs.existsSync(filePath) || !fs.statSync(filePath).isFile()) {
+            return res.status(404).json({ message: 'File resource missing or invalid' });
         }
 
         const stat = fs.statSync(filePath);

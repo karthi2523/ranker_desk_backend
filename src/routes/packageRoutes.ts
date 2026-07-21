@@ -12,10 +12,10 @@ const packageUpload = upload.fields([
 ]);
 
 router.get('/', listPackages); // Public listing
-router.get('/:id', authenticate, getPackage); // Details + Access Check
 router.get('/files/:fileId/stream', authenticate, streamPackageFile); // Stream file
+router.get('/:id', authenticate, getPackage); // Details + Access Check
 router.post('/', authenticate, requireAdmin, packageUpload, createPackage); // Admin Create
-router.patch('/:id', authenticate, requireAdmin, updatePackage); // Admin Update
+router.patch('/:id', authenticate, requireAdmin, packageUpload, updatePackage); // Admin Update
 router.delete('/:id', authenticate, requireAdmin, deletePackage); // Admin Delete
 
 export default router;

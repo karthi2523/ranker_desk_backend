@@ -1,10 +1,11 @@
-import { Request, Response } from 'express';
+import { Response } from 'express';
+import { AuthRequest } from '../middleware/auth';
 import prisma from '../utils/prisma';
 
-export const logSecurityEvent = async (req: Request, res: Response) => {
+export const logSecurityEvent = async (req: AuthRequest, res: Response) => {
     try {
         const { eventType, metadata } = req.body;
-        const userId = req.user?.id;
+        const userId = req.user?.userId;
 
         if (!userId) {
             return res.status(401).json({ message: 'Unauthorized' });

@@ -69,7 +69,6 @@ model Material {
   updatedAt   DateTime @updatedAt
 
   orders          Order[]
-  packageMaterials PackageMaterial[] // Link to junction table
 }
 
 model Package {
@@ -86,19 +85,7 @@ model Package {
   updatedAt   DateTime @updatedAt
 
   orders           Order[]
-  packageMaterials PackageMaterial[] // Legacy/standalone
   packageFiles     PackageFile[]     // Direct files
-}
-
-model PackageMaterial {
-  id         String   @id @default(uuid())
-  packageId  String
-  materialId String
-
-  package    Package  @relation(fields: [packageId], references: [id], onDelete: Cascade)
-  material   Material @relation(fields: [materialId], references: [id], onDelete: Cascade)
-
-  @@unique([packageId, materialId]) // Prevent duplicate materials within the same package
 }
 
 model Order {
@@ -130,12 +117,11 @@ model PackageFile {
   packageId        String
   displayName      String
   originalFilename String
+  storedFilename   String
+  filePath         String
   mimeType         String
   fileSize         Int
-  storagePath      String
-  previewPath      String?
   sortOrder        Int      @default(0)
-  uploadedBy       String?
   createdAt        DateTime @default(now())
 
   package          Package  @relation(fields: [packageId], references: [id], onDelete: Cascade)

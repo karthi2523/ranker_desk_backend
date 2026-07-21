@@ -46,18 +46,7 @@ export const getMaterial = async (req: AuthRequest, res: Response) => {
             where: {
                 userId,
                 status: 'COMPLETED',
-                OR: [
-                    { materialId: id },
-                    {
-                        package: {
-                            packageMaterials: {
-                                some: {
-                                    materialId: id
-                                }
-                            }
-                        }
-                    }
-                ]
+                materialId: id
             }
         });
 
@@ -98,16 +87,7 @@ export const streamMaterial = async (req: AuthRequest, res: Response) => {
                 where: {
                     userId,
                     status: 'COMPLETED',
-                    OR: [
-                        { materialId: id },
-                        {
-                            package: {
-                                packageMaterials: {
-                                    some: { materialId: id }
-                                }
-                            }
-                        }
-                    ]
+                    materialId: id
                 },
                 select: { id: true }
             });
