@@ -45,14 +45,14 @@ app.use(cors({
 
         // Allow localhost, ngrok, and Vercel deployments
         if (
-    origin.startsWith('http://localhost') ||
-    origin.includes('ngrok-free.dev') ||
-    origin.includes('vercel.app') ||
-    origin.includes('rankerdesk.com') ||
-    origin === 'http://16.16.195.102'
-) {
-    return callback(null, true);
-}
+            origin.startsWith('http://localhost') ||
+            origin.includes('ngrok-free.dev') ||
+            origin.includes('vercel.app') ||
+            origin.includes('rankerdesk.com') ||
+            origin === 'http://16.16.195.102'
+        ) {
+            return callback(null, true);
+        }
 
         callback(new Error('Not allowed by CORS'));
     },
@@ -65,7 +65,10 @@ app.use(morgan('dev'));
 app.use(express.json());
 
 import path from 'path';
-app.use('/storage/public', express.static(path.join(__dirname, '../storage/public')));
+app.use(
+    '/storage',
+    express.static(path.join(__dirname, '../storage'))
+);
 
 // Request logger for debugging
 app.use((req, res, next) => {
