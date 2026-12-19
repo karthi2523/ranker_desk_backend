@@ -1,29 +1,29 @@
+import 'dotenv/config';
 import jwt from 'jsonwebtoken';
-import { v4 as uuidv4 } from 'uuid';
+import { createHash, createHmac, randomUUID } from 'node:crypto';
 
-const JWT_SECRET = process.env.JWT_SECRET || 'super-secure-secret-key-change-in-prod';
-const JWT_EXPIRES_IN = '15m'; // Short-lived access token
-const REFRESH_EXPIRES_IN = '7d';
-
-export interface TokenPayload {
-    userId: string;
-    role: string;
+const secret = process.env.JWT_SECRET || '';
+if (Buffer.byteLength(secret) < 32 || secret === 'super-secure-secret-key-change-in-prod') {
+    throw new Error('Set a unique JWT_SECRET of at least 32 random bytes');
 }
 
-export const generateTokens = (payload: TokenPayload) => {
-    const accessToken = jwt.sign(payload, JWT_SECRET, { expiresIn: JWT_EXPIRES_IN });
-    const refreshToken = jwt.sign(payload, JWT_SECRET, { expiresIn: REFRESH_EXPIRES_IN });
-    return { accessToken, refreshToken };
-};
+export interface TokenPayload { userId: string; role: string; sid: string }
+export const generateDeviceFingerprint = randomUUID;
+export const sessionHash = (sid: string) => createHash('sha256').update(sid).digest('hex');
+export const otpDigest = (email: string, purpose: string, code: string) =>
+    purpose + ':' + createHmac('sha256', secret).update(JSON.stringify([email, purpose, code])).digest('hex');
 
-export const verifyToken = (token: string): TokenPayload | null => {
+export function issueAccessToken(user: { id: string; role: string }) {
+    const sid = randomUUID();
+    const accessToken = jwt.sign({ userId: user.id, role: user.role, sid }, secret, { expiresIn: '15m' });
+    return { accessToken, tokenHash: sessionHash(sid) };
+}
+
+export function verifyToken(token: string): TokenPayload | null {
     try {
-        return jwt.verify(token, JWT_SECRET) as TokenPayload;
-    } catch (error) {
-        return null;
-    }
-};
-
-export const generateDeviceFingerprint = () => {
-    return uuidv4();
-};
+        const data = jwt.verify(token, secret, { algorithms: ['HS256'] });
+        if (typeof data !== 'string' && typeof data.sid === 'string' && typeof data.userId === 'string'
+            && typeof data.role === 'string' && typeof data.exp === 'number') return data as TokenPayload;
+    } catch { return null; }
+    return null;
+}

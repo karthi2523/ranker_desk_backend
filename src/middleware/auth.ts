@@ -1,9 +1,7 @@
 import { Request, Response, NextFunction } from 'express';
-import { verifyToken, TokenPayload } from '../utils/jwt';
-import { PrismaClient } from '@prisma/client';
+import { verifyToken, sessionHash, TokenPayload } from '../utils/jwt';
 import prisma from '../utils/prisma';
 
-// const prisma = new PrismaClient(); // Removed local instantiation
 
 
 export interface AuthRequest extends Request {
@@ -25,7 +23,8 @@ export const authenticate = async (req: AuthRequest, res: Response, next: NextFu
 
     // Check if user has an active session
     const activeSession = await prisma.session.findFirst({
-        where: { userId: payload.userId, isActive: true, expiresAt: { gt: new Date() } }
+        select: { id: true },
+        where: { tokenHash: sessionHash(payload.sid), user: { isVerified: true, role: payload.role }, userId: payload.userId, isActive: true, expiresAt: { gt: new Date() } }
     });
 
     if (!activeSession) {

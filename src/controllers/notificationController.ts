@@ -1,3 +1,5 @@
+import { listOptions } from '../utils/list';
+import { handleKnownError } from '../middleware/errors';
 import { Response } from 'express';
 import prisma from '../utils/prisma';
 import { AuthRequest } from '../middleware/auth';
@@ -8,13 +10,13 @@ export const listNotifications = async (req: AuthRequest, res: Response) => {
         if (!userId) return res.status(401).json({ message: 'Unauthorized' });
 
         const notifications = await prisma.notification.findMany({
+            ...listOptions(req, 50),
             where: { userId },
-            orderBy: { createdAt: 'desc' },
-            take: 50
         });
 
         res.json(notifications);
     } catch (error) {
+        if (handleKnownError(error, res)) return;
         res.status(500).json({ message: 'Server error' });
     }
 };
@@ -31,6 +33,7 @@ export const markAsRead = async (req: AuthRequest, res: Response) => {
 
         res.json({ message: 'Notification marked as read' });
     } catch (error) {
+        if (handleKnownError(error, res)) return;
         res.status(500).json({ message: 'Server error' });
     }
 };
@@ -46,6 +49,7 @@ export const clearNotifications = async (req: AuthRequest, res: Response) => {
 
         res.json({ message: 'Notifications cleared' });
     } catch (error) {
+        if (handleKnownError(error, res)) return;
         res.status(500).json({ message: 'Server error' });
     }
 };
@@ -57,7 +61,7 @@ export const createNotification = async (userId: string, title: string, message:
             data: { userId, title, message, type }
         });
     } catch (error) {
-        console.error('Failed to create notification:', error);
+        console.error('Notification delivery failed');
     }
 };
 
@@ -76,6 +80,6 @@ export const broadcastNotification = async (title: string, message: string, type
             data: notifications
         });
     } catch (error) {
-        console.error('Failed to broadcast notification:', error);
+        console.error('Notification delivery failed');
     }
 };

@@ -1,30 +1,33 @@
+import { discardThumbnail } from '../middleware/thumbnails';
+import { listOptions, titleFilter } from '../utils/list';
+import { handleKnownError } from '../middleware/errors';
 import { Request, Response } from 'express';
-import { PrismaClient } from '@prisma/client';
 import prisma from '../utils/prisma';
 import fs from 'fs';
 import path from 'path';
 import { AuthRequest } from '../middleware/auth';
 import { broadcastNotification } from './notificationController';
 
-// const prisma = new PrismaClient(); // Removed local instantiation
-
-const STORAGE_ROOT = path.join(__dirname, '../../storage');
+const STORAGE_ROOT = process.env.STORAGE_ROOT || path.join(__dirname, '../../storage');
 
 export const listMaterials = async (req: Request, res: Response) => {
     try {
         const materials = await prisma.material.findMany({
-            where: { isActive: true },
+            ...listOptions(req),
+            where: { isActive: true, ...titleFilter(req) },
             select: {
                 id: true,
                 title: true,
                 description: true,
                 price: true,
                 demoPath: true,
+                thumbnail: true,
                 createdAt: true,
             },
         });
         res.json(materials);
     } catch (error) {
+        if (handleKnownError(error, res)) return;
         res.status(500).json({ message: 'Server error' });
     }
 };
@@ -52,6 +55,7 @@ export const getMaterial = async (req: AuthRequest, res: Response) => {
 
         const hasAccess = !!order || req.user?.role === 'ADMIN';
 
+        if (!material.isActive && !hasAccess) return res.status(404).json({ message: 'Material not found' });
         // Check if file physically exists
         const fileExists = fs.existsSync(path.join(STORAGE_ROOT, material.filePath));
 
@@ -62,6 +66,7 @@ export const getMaterial = async (req: AuthRequest, res: Response) => {
             fileExists
         });
     } catch (error) {
+        if (handleKnownError(error, res)) return;
         res.status(500).json({ message: 'Server error' });
     }
 };
@@ -113,7 +118,7 @@ export const streamMaterial = async (req: AuthRequest, res: Response) => {
         const emailStamp = (user?.email ?? 'unknown').toUpperCase();
         const brandStamp = 'allgovernmentalerts';
 
-        const existingPdfBytes = fs.readFileSync(filePath);
+        const existingPdfBytes = await fs.promises.readFile(filePath);
         const pdfDoc = await PDFDocument.load(existingPdfBytes);
         const pages = pdfDoc.getPages();
 
@@ -163,9 +168,11 @@ export const streamMaterial = async (req: AuthRequest, res: Response) => {
 
         if (range) {
             const fileSize = buffer.length;
-            const parts = range.replace(/bytes=/, '').split('-');
-            const start = parseInt(parts[0], 10);
-            const end = parts[1] ? parseInt(parts[1], 10) : fileSize - 1;
+            const ranges = req.range(fileSize);
+            if (!ranges || typeof ranges === 'number' || ranges.type !== 'bytes' || ranges.length !== 1) {
+                return res.status(416).set('Content-Range', 'bytes */' + fileSize).end();
+            }
+            const { start, end } = ranges[0];
             const chunkSize = end - start + 1;
 
             res.writeHead(206, {
@@ -186,7 +193,7 @@ export const streamMaterial = async (req: AuthRequest, res: Response) => {
         }
 
     } catch (error) {
-        console.error(error);
+        if (handleKnownError(error, res)) return;
         res.status(500).json({ message: 'Stream error' });
     }
 };
@@ -207,8 +214,9 @@ export const createMaterial = async (req: AuthRequest, res: Response) => {
         const material = await prisma.material.create({
             data: {
                 title,
-                price: parseFloat(price),
+                price: Number(price),
                 description,
+                thumbnail: res.locals.thumbnail,
                 filePath: `secure/${secureFile.filename}`, // Relative path in storage
                 demoPath: demoFile ? `public/${demoFile.filename}` : null
             }
@@ -223,7 +231,7 @@ export const createMaterial = async (req: AuthRequest, res: Response) => {
 
         res.status(201).json(material);
     } catch (error) {
-        console.error(error);
+        if (handleKnownError(error, res)) return;
         res.status(500).json({ message: 'Server error' });
     }
 }
@@ -233,7 +241,7 @@ export const getDemo = async (req: Request, res: Response) => {
         const { id } = req.params as { id: string };
 
         const material = await prisma.material.findUnique({ where: { id } });
-        if (!material || !material.demoPath) {
+        if (!material?.isActive || !material.demoPath) {
             return res.status(404).json({ message: 'Demo not available' });
         }
 
@@ -250,9 +258,9 @@ export const getDemo = async (req: Request, res: Response) => {
             'Content-Disposition': `inline; filename="demo_${material.title.replace(/\s+/g, '_')}.pdf"`
         });
 
-        fs.createReadStream(filePath).pipe(res);
+        fs.createReadStream(filePath).on('error', () => res.destroy()).pipe(res);
     } catch (error) {
-        console.error(error);
+        if (handleKnownError(error, res)) return;
         res.status(500).json({ message: 'Server error' });
     }
 }
@@ -264,9 +272,10 @@ export const deleteMaterial = async (req: AuthRequest, res: Response) => {
 
         // Note: In production, we might want to archive instead or delete files from storage
         await prisma.material.delete({ where: { id } });
+        await discardThumbnail(material.thumbnail);
         res.json({ message: 'Asset purged from inventory successfully' });
     } catch (error) {
-        console.error(error);
+        if (handleKnownError(error, res)) return;
         res.status(500).json({ message: 'Server error during purge' });
     }
 }
@@ -276,18 +285,21 @@ export const updateMaterial = async (req: AuthRequest, res: Response) => {
         const { id } = req.params as { id: string };
         const { title, price, description } = req.body as { title: string, price: string, description: string };
 
+        const previous = res.locals.thumbnail && await prisma.material.findUnique({ where: { id }, select: { thumbnail: true } });
         const material = await prisma.material.update({
             where: { id },
             data: {
                 title,
-                price: parseFloat(price),
+                thumbnail: res.locals.thumbnail,
+                price: price === undefined ? undefined : Number(price),
                 description
             }
         });
 
+        if (previous) await discardThumbnail(previous.thumbnail);
         res.json(material);
     } catch (error) {
-        console.error(error);
+        if (handleKnownError(error, res)) return;
         res.status(500).json({ message: 'Failed to update asset' });
     }
 }
@@ -296,20 +308,22 @@ export const updateMaterial = async (req: AuthRequest, res: Response) => {
 export const adminListMaterials = async (req: AuthRequest, res: Response) => {
     try {
         const materials = await prisma.material.findMany({
+            ...listOptions(req),
+            where: titleFilter(req),
             select: {
                 id: true,
                 title: true,
                 description: true,
                 price: true,
                 demoPath: true,
+                thumbnail: true,
                 isActive: true,
                 createdAt: true,
             },
-            orderBy: { createdAt: 'desc' },
         });
         res.json(materials);
     } catch (error) {
-        console.error(error);
+        if (handleKnownError(error, res)) return;
         res.status(500).json({ message: 'Server error' });
     }
 };
@@ -332,7 +346,7 @@ export const toggleMaterialStatus = async (req: AuthRequest, res: Response) => {
             isActive: updated.isActive,
         });
     } catch (error) {
-        console.error(error);
+        if (handleKnownError(error, res)) return;
         res.status(500).json({ message: 'Failed to toggle material status' });
     }
 };

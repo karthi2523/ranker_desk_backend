@@ -1,14 +1,18 @@
-import { Request, Response } from 'express';
+import { firstFileCover, withPackageCover } from '../utils/packageCover';
+import { listOptions, titleFilter } from '../utils/list';
+import { handleKnownError } from '../middleware/errors';
+import { Response } from 'express';
 import prisma from '../utils/prisma';
 import { AuthRequest } from '../middleware/auth';
 import { broadcastNotification } from './notificationController';
 import path from 'path';
 import fs from 'fs';
 
-export const listPackages = async (req: Request, res: Response) => {
+export const listPackages = async (req: AuthRequest, res: Response) => {
     try {
         const packages = await prisma.package.findMany({
-            where: { isActive: true, visibility: { in: ['PUBLIC', 'PRIVATE'] } },
+            ...listOptions(req),
+            where: req.user?.role === 'ADMIN' ? titleFilter(req) : { ...titleFilter(req), isActive: true, visibility: 'PUBLIC' },
             select: {
                 id: true,
                 title: true,
@@ -16,22 +20,21 @@ export const listPackages = async (req: Request, res: Response) => {
                 price: true,
                 category: true,
                 thumbnail: true,
+                packageFiles: firstFileCover,
                 tags: true,
                 visibility: true,
                 createdAt: true,
             },
-            orderBy: { createdAt: 'desc' }
         });
-        res.json(packages);
+        res.json(packages.map(withPackageCover));
     } catch (error) {
-        console.error("Error fetching packages:", error);
+        if (handleKnownError(error, res)) return;
         res.status(500).json({ message: 'Server error' });
     }
 };
 
 export const createPackage = async (req: AuthRequest, res: Response) => {
     const filesUploaded = req.files as { [fieldname: string]: Express.Multer.File[] };
-    const thumbnailFile = filesUploaded?.thumbnail?.[0];
     const packageFilesUploaded = filesUploaded?.files || [];
 
     try {
@@ -51,7 +54,7 @@ export const createPackage = async (req: AuthRequest, res: Response) => {
         let parsedFileMetadata: any[] = [];
         if (fileMetadata) parsedFileMetadata = typeof fileMetadata === 'string' ? JSON.parse(fileMetadata) : fileMetadata;
 
-        const thumbnailPath = thumbnailFile ? `/storage/packages/thumbnails/${thumbnailFile.filename}` : null;
+        const thumbnailPath = res.locals.thumbnail;
 
         const newPackage = await prisma.$transaction(async (tx) => {
             const pkg = await tx.package.create({
@@ -66,12 +69,13 @@ export const createPackage = async (req: AuthRequest, res: Response) => {
                 }
             });
 
-            const packageFileRecords = packageFilesUploaded.map(file => {
-                const meta = parsedFileMetadata.find(m => m.originalFilename === file.originalname) || {};
+            const packageFileRecords = packageFilesUploaded.map((file, index) => {
+                const meta = parsedFileMetadata[index] || {};
                 return {
                     packageId: pkg.id,
                     displayName: meta.displayName || file.originalname,
                     originalFilename: file.originalname,
+                    thumbnail: res.locals.fileCovers[index],
                     storedFilename: file.filename,
                     mimeType: file.mimetype,
                     fileSize: file.size,
@@ -90,7 +94,7 @@ export const createPackage = async (req: AuthRequest, res: Response) => {
             });
         });
 
-        await broadcastNotification(
+        if (!visibility || visibility === 'PUBLIC') await broadcastNotification(
             'New Complete Package!',
             `Check out the new package: ${title} in the store!`,
             'SUCCESS'
@@ -98,15 +102,7 @@ export const createPackage = async (req: AuthRequest, res: Response) => {
 
         res.status(201).json(newPackage);
     } catch (error) {
-        console.error("Error creating package:", error);
-
-        if (thumbnailFile) {
-            fs.unlink(thumbnailFile.path, () => {});
-        }
-        packageFilesUploaded.forEach(file => {
-            fs.unlink(file.path, () => {});
-        });
-
+        if (handleKnownError(error, res)) return;
         res.status(500).json({ message: 'Server error during package creation. Changes rolled back.' });
     }
 };
@@ -128,6 +124,7 @@ export const getPackage = async (req: AuthRequest, res: Response) => {
                     select: {
                         id: true,
                         displayName: true,
+                        thumbnail: true,
                         mimeType: true,
                         fileSize: true,
                         sortOrder: true
@@ -144,6 +141,9 @@ export const getPackage = async (req: AuthRequest, res: Response) => {
 
         const hasAccess = !!order || req.user?.role === 'ADMIN';
 
+        if (!hasAccess && (!pkg.isActive || pkg.visibility !== 'PUBLIC')) {
+            return res.status(404).json({ message: 'Package not found' });
+        }
         res.json({
             ...pkg,
             files: pkg.packageFiles, // map packageFiles to files for response
@@ -151,14 +151,13 @@ export const getPackage = async (req: AuthRequest, res: Response) => {
         });
 
     } catch (error) {
-        console.error("Error fetching package:", error);
+        if (handleKnownError(error, res)) return;
         res.status(500).json({ message: 'Server error' });
     }
 };
 
 export const updatePackage = async (req: AuthRequest, res: Response) => {
     const filesUploaded = req.files as { [fieldname: string]: Express.Multer.File[] };
-    const thumbnailFile = filesUploaded?.thumbnail?.[0];
     const packageFilesUploaded = filesUploaded?.files || [];
 
     try {
@@ -177,13 +176,11 @@ export const updatePackage = async (req: AuthRequest, res: Response) => {
         let parsedTags = existingPackage.tags;
         if (tags) parsedTags = typeof tags === 'string' ? JSON.parse(tags) : tags;
 
+        const retired: (string | null)[] = [];
         let thumbnailPath = existingPackage.thumbnail;
-        if (thumbnailFile) {
-            thumbnailPath = `/storage/packages/thumbnails/${thumbnailFile.filename}`;
-            if (existingPackage.thumbnail) {
-                const oldThumbPath = path.join(__dirname, '../../', existingPackage.thumbnail);
-                if (fs.existsSync(oldThumbPath)) fs.unlinkSync(oldThumbPath);
-            }
+        if (res.locals.thumbnail) {
+            thumbnailPath = res.locals.thumbnail;
+            if (existingPackage.thumbnail) retired.push(existingPackage.thumbnail);
         }
 
         const updatedPackage = await prisma.$transaction(async (tx) => {
@@ -192,7 +189,7 @@ export const updatePackage = async (req: AuthRequest, res: Response) => {
                 data: {
                     title: title || existingPackage.title,
                     description: description !== undefined ? description : existingPackage.description,
-                    price: price ? parseFloat(price) : existingPackage.price,
+                    price: price !== undefined ? Number(price) : existingPackage.price,
                     category: category !== undefined ? category : existingPackage.category,
                     visibility: visibility || existingPackage.visibility,
                     tags: parsedTags,
@@ -211,15 +208,7 @@ export const updatePackage = async (req: AuthRequest, res: Response) => {
                     where: { id: { in: parsedFilesToDelete }, packageId: id }
                 });
 
-                // Delete physical files
-                for (const oldFile of filesToRemove) {
-                    if (oldFile.filePath) {
-                        const oldFilePath = path.join(__dirname, '../../', oldFile.filePath);
-                        if (fs.existsSync(oldFilePath) && fs.statSync(oldFilePath).isFile()) {
-                            fs.unlinkSync(oldFilePath);
-                        }
-                    }
-                }
+                retired.push(...filesToRemove.flatMap(file => [file.filePath, file.thumbnail]));
 
                 // Delete DB records
                 await tx.packageFile.deleteMany({
@@ -232,12 +221,13 @@ export const updatePackage = async (req: AuthRequest, res: Response) => {
                 let parsedFileMetadata: any[] = [];
                 if (fileMetadata) parsedFileMetadata = typeof fileMetadata === 'string' ? JSON.parse(fileMetadata) : fileMetadata;
 
-                const packageFileRecords = packageFilesUploaded.map(file => {
-                    const meta = parsedFileMetadata.find(m => m.originalFilename === file.originalname) || {};
+                const packageFileRecords = packageFilesUploaded.map((file, index) => {
+                    const meta = parsedFileMetadata[index] || {};
                     return {
                         packageId: pkg.id,
                         displayName: meta.displayName || file.originalname,
                         originalFilename: file.originalname,
+                        thumbnail: res.locals.fileCovers[index],
                         storedFilename: file.filename,
                         mimeType: file.mimetype,
                         fileSize: file.size,
@@ -257,9 +247,10 @@ export const updatePackage = async (req: AuthRequest, res: Response) => {
             });
         });
 
+        await removeRetiredFiles(retired);
         res.json(updatedPackage);
     } catch (error) {
-        console.error("Error updating package:", error);
+        if (handleKnownError(error, res)) return;
         res.status(500).json({ message: 'Failed to update package details' });
     }
 };
@@ -276,23 +267,10 @@ export const deletePackage = async (req: AuthRequest, res: Response) => {
 
         await prisma.package.delete({ where: { id } });
 
-        if (pkg.thumbnail) {
-            const thumbPath = path.join(__dirname, '../../', pkg.thumbnail);
-            if (fs.existsSync(thumbPath)) fs.unlinkSync(thumbPath);
-        }
-
-        for (const file of pkg.packageFiles) {
-            if (file.filePath) {
-                const filePath = path.join(__dirname, '../../', file.filePath);
-                if (fs.existsSync(filePath) && fs.statSync(filePath).isFile()) {
-                    fs.unlinkSync(filePath);
-                }
-            }
-        }
-
+        await removeRetiredFiles([pkg.thumbnail, ...pkg.packageFiles.flatMap(file => [file.filePath, file.thumbnail])]);
         res.json({ message: 'Package purged from registry successfully' });
-    } catch (error: any) {
-        console.error(error);
+    } catch (error) {
+        if (handleKnownError(error, res)) return;
         res.status(500).json({ message: 'Server error during package purge' });
     }
 };
@@ -325,7 +303,7 @@ export const streamPackageFile = async (req: AuthRequest, res: Response) => {
             return res.status(404).json({ message: 'File resource missing (empty path)' });
         }
 
-        const STORAGE_ROOT = path.join(__dirname, '../../storage');
+        const STORAGE_ROOT = process.env.STORAGE_ROOT || path.join(__dirname, '../../storage');
         const relativePath = packageFile.filePath.replace(/^\/storage\//, '');
         const filePath = path.join(STORAGE_ROOT, relativePath);
 
@@ -337,9 +315,11 @@ export const streamPackageFile = async (req: AuthRequest, res: Response) => {
         const range = req.headers.range;
 
         if (range) {
-            const parts = range.replace(/bytes=/, '').split('-');
-            const start = parseInt(parts[0], 10);
-            const end = parts[1] ? parseInt(parts[1], 10) : stat.size - 1;
+            const ranges = req.range(stat.size);
+            if (!ranges || typeof ranges === 'number' || ranges.type !== 'bytes' || ranges.length !== 1) {
+                return res.status(416).set('Content-Range', 'bytes */' + stat.size).end();
+            }
+            const { start, end } = ranges[0];
             const chunkSize = end - start + 1;
 
             res.writeHead(206, {
@@ -349,17 +329,29 @@ export const streamPackageFile = async (req: AuthRequest, res: Response) => {
                 'Content-Type': packageFile.mimeType,
             });
             const stream = fs.createReadStream(filePath, { start, end });
-            stream.pipe(res);
+            stream.on('error', () => res.destroy()).pipe(res);
         } else {
             res.writeHead(200, {
                 'Content-Length': stat.size,
                 'Content-Type': packageFile.mimeType,
             });
-            fs.createReadStream(filePath).pipe(res);
+            fs.createReadStream(filePath).on('error', () => res.destroy()).pipe(res);
         }
 
     } catch (error) {
-        console.error(error);
+        if (handleKnownError(error, res)) return;
         res.status(500).json({ message: 'Stream error' });
     }
 };
+
+async function removeRetiredFiles(files: (string | null)[]) {
+    const root = process.env.STORAGE_ROOT || path.join(__dirname, '../../storage');
+    for (const file of files) {
+        if (!file || !/^\/storage\/packages\/(files|thumbnails)\/[a-zA-Z0-9_.-]+$/.test(file)) continue;
+        try {
+            await fs.promises.unlink(path.join(root, file.slice('/storage/'.length)));
+        } catch (error) {
+            if ((error as NodeJS.ErrnoException).code !== 'ENOENT') console.error('Package file cleanup failed');
+        }
+    }
+}

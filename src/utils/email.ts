@@ -1,34 +1,49 @@
 import nodemailer from 'nodemailer';
-import dotenv from 'dotenv';
+import 'dotenv/config';
 
-dotenv.config();
+function smtpConfig() {
+    const host = (process.env.SMTP_HOST || 'smtp.gmail.com').trim().toLowerCase();
+    const port = Number(process.env.SMTP_PORT || 465);
+    const flag = process.env.SMTP_SECURE?.trim().toLowerCase() || String(port === 465);
+    const secure = flag === 'true';
+    const user = (process.env.SMTP_USER ?? process.env.EMAIL_USER)?.trim();
+    const password = process.env.SMTP_PASSWORD ?? process.env.EMAIL_PASS;
+    const pass = host === 'smtp.gmail.com' ? password?.replace(/\s/g, '') : password;
+    if (!user || !pass || !Number.isInteger(port) || port < 1 || port > 65535 ||
+        !['true', 'false'].includes(flag) || (port === 587 && secure) || (port === 465 && !secure)) {
+        return null;
+    }
+    return {
+        host, port, secure, requireTLS: !secure, auth: { user, pass },
+        connectionTimeout: 5000, greetingTimeout: 5000, socketTimeout: 10000
+    };
+}
+
+export const isEmailConfigured = () => smtpConfig() !== null;
+
+function mailClient() {
+    const config = smtpConfig();
+    if (!config) throw new Error('Email delivery failed');
+    return { transporter: nodemailer.createTransport(config), sender: config.auth.user };
+}
 
 /**
  * Sends a verification OTP to the user's email.
- * If SMTP credentials are missing, it logs the OTP to the console.
  */
 export async function sendOtpEmail(email: string, otp: string) {
-    const transporter = nodemailer.createTransport({
-        host: 'smtp.gmail.com',
-        port: 465,
-        secure: true,
-        auth: {
-            user: process.env.EMAIL_USER,
-            pass: process.env.EMAIL_PASS,
-        },
-    });
+    const { transporter, sender } = mailClient();
 
     const mailOptions = {
-        from: `"All Gov Alerts" <${process.env.EMAIL_USER}>`,
+        from: `"All Gov Alerts" <${sender}>`,
         to: email,
-        replyTo: process.env.EMAIL_USER,
+        replyTo: sender,
         subject: 'Verify your account - All Gov Alerts',
         text: `Your verification code is: ${otp}. This code will expire in 10 minutes.`,
         html: `
             <div style="font-family: sans-serif; max-width: 600px; margin: 0 auto; padding: 20px; border: 1px solid #e2e8f0; border-radius: 8px;">
                 <h2 style="color: #4f46e5; text-align: center;">All Gov Alerts</h2>
                 <p>Hello,</p>
-                <p>Thank you for signing up! Please use the following 6-digit code to verify your account:</p>
+                <p>Use this six-digit code to complete your request:</p>
                 <div style="background-color: #f8fafc; padding: 20px; text-align: center; font-size: 32px; font-weight: bold; letter-spacing: 5px; color: #1e293b; margin: 20px 0; border-radius: 8px; border: 1px solid #e2e8f0;">
                     ${otp}
                 </div>
@@ -40,17 +55,18 @@ export async function sendOtpEmail(email: string, otp: string) {
     };
 
     try {
-        await transporter.sendMail(mailOptions);
+        const result = await transporter.sendMail(mailOptions);
+        if (!result.accepted.length) throw new Error('Email delivery failed');
     } catch (error) {
-        console.error('Failed to send email:', error);
-        // Fallback log for development
-        console.log(`FALLBACK OTP for ${email}: ${otp}`);
+        throw new Error('Email delivery failed');
     }
 }
 
 /**
  * Sends a premium invoice email to the user after a material purchase.
  */
+const escapeHtml = (text: string) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
 export async function sendInvoiceEmail(
     email: string,
     userName: string,
@@ -59,15 +75,7 @@ export async function sendInvoiceEmail(
     amount: number,
     date: Date
 ) {
-    const transporter = nodemailer.createTransport({
-        host: 'smtp.gmail.com',
-        port: 465,
-        secure: true,
-        auth: {
-            user: process.env.EMAIL_USER,
-            pass: process.env.EMAIL_PASS,
-        },
-    });
+    const { transporter, sender } = mailClient();
 
     const formattedDate = new Intl.DateTimeFormat('en-IN', {
         dateStyle: 'long',
@@ -75,7 +83,7 @@ export async function sendInvoiceEmail(
     }).format(date);
 
     const mailOptions = {
-        from: `"All Gov Alerts Payments" <${process.env.EMAIL_USER}>`,
+        from: `"All Gov Alerts Payments" <${sender}>`,
         to: email,
         subject: `Invoice for ${itemTitle} - All Gov Alerts`,
         html: `
@@ -88,7 +96,7 @@ export async function sendInvoiceEmail(
 
                 <!-- Content -->
                 <div style="padding: 40px;">
-                    <h2 style="color: #1e293b; margin: 0 0 20px 0; font-size: 20px;">Thank you for your purchase, ${userName}!</h2>
+                    <h2 style="color: #1e293b; margin: 0 0 20px 0; font-size: 20px;">Thank you for your purchase, ${escapeHtml(userName)}!</h2>
                     <p style="color: #64748b; font-size: 16px; line-height: 1.6; margin-bottom: 30px;">
                         Your order has been confirmed successfully. You can now access your material in the secure vault.
                     </p>
@@ -105,7 +113,7 @@ export async function sendInvoiceEmail(
                                 <td style="padding-bottom: 15px; text-align: right; color: #334155; font-size: 14px; font-weight: 600;">${formattedDate}</td>
                             </tr>
                             <tr>
-                                <td style="padding: 15px 0; border-top: 1px solid #e2e8f0; color: #1e293b; font-size: 16px; font-weight: 700;">${itemTitle}</td>
+                                <td style="padding: 15px 0; border-top: 1px solid #e2e8f0; color: #1e293b; font-size: 16px; font-weight: 700;">${escapeHtml(itemTitle)}</td>
                                 <td style="padding: 15px 0; border-top: 1px solid #e2e8f0; text-align: right; color: #4f46e5; font-size: 18px; font-weight: 800;">₹${amount.toFixed(2)}</td>
                             </tr>
                         </table>
@@ -133,6 +141,6 @@ export async function sendInvoiceEmail(
     try {
         await transporter.sendMail(mailOptions);
     } catch (error) {
-        console.error('Failed to send invoice email:', error);
+        console.error('Invoice delivery failed');
     }
 }

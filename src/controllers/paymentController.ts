@@ -1,3 +1,4 @@
+import { handleKnownError } from '../middleware/errors';
 import { Response } from 'express';
 import Razorpay from 'razorpay';
 import crypto from 'crypto';
@@ -24,6 +25,9 @@ const getRazorpay = () => {
  */
 export const createPaymentOrder = async (req: AuthRequest, res: Response) => {
     try {
+        if (!process.env.RAZORPAY_KEY_ID || !process.env.RAZORPAY_KEY_SECRET) {
+            return res.status(503).json({ message: 'Payments unavailable' });
+        }
         const userId = req.user?.userId;
         if (!userId) return res.status(401).json({ message: 'Unauthorized' });
 
@@ -48,7 +52,7 @@ export const createPaymentOrder = async (req: AuthRequest, res: Response) => {
             if (existing) return res.status(400).json({ message: 'Material already purchased' });
         } else if (packageId) {
             const pkg = await prisma.package.findUnique({ where: { id: packageId } });
-            if (!pkg || !pkg.isActive) {
+            if (!pkg || !pkg.isActive || pkg.visibility !== 'PUBLIC') {
                 return res.status(404).json({ message: 'Package not found' });
             }
             itemTitle = pkg.title;
@@ -61,6 +65,9 @@ export const createPaymentOrder = async (req: AuthRequest, res: Response) => {
         // Razorpay amounts are in paise (INR * 100)
         const amountInPaise = Math.round(itemPrice * 100);
 
+        if (!Number.isSafeInteger(amountInPaise) || amountInPaise < 100) {
+            return res.status(400).json({ message: 'Invalid paid order amount' });
+        }
         const razorpayOrder = await getRazorpay().orders.create({
             amount: amountInPaise,
             currency: 'INR',
@@ -81,7 +88,7 @@ export const createPaymentOrder = async (req: AuthRequest, res: Response) => {
             itemTitle,
         });
     } catch (error) {
-        console.error('[Payment] createPaymentOrder error:', error);
+        if (handleKnownError(error, res)) return;
         res.status(500).json({ message: 'Failed to initiate payment' });
     }
 };
@@ -94,6 +101,9 @@ export const createPaymentOrder = async (req: AuthRequest, res: Response) => {
  */
 export const verifyPayment = async (req: AuthRequest, res: Response) => {
     try {
+        if (!process.env.RAZORPAY_KEY_ID || !process.env.RAZORPAY_KEY_SECRET) {
+            return res.status(503).json({ message: 'Payments unavailable' });
+        }
         const userId = req.user?.userId;
         if (!userId) return res.status(401).json({ message: 'Unauthorized' });
 
@@ -115,7 +125,7 @@ export const verifyPayment = async (req: AuthRequest, res: Response) => {
             .update(`${razorpay_order_id}|${razorpay_payment_id}`)
             .digest('hex');
 
-        if (expectedSignature !== razorpay_signature) {
+        if (!/^[a-f0-9]{64}$/.test(razorpay_signature) || !crypto.timingSafeEqual(Buffer.from(expectedSignature), Buffer.from(razorpay_signature))) {
             console.warn(`[Payment] INVALID SIGNATURE for user ${userId}. Possible fraud attempt.`);
             return res.status(403).json({ message: 'Payment verification failed. Invalid signature.' });
         }
@@ -145,12 +155,25 @@ export const verifyPayment = async (req: AuthRequest, res: Response) => {
             if (existing) return res.status(400).json({ message: 'Package already purchased' });
         }
 
-        // Signature is VALID. Finalize and record the order in DB.
+        const provider = getRazorpay();
+        const [remote, payment] = await Promise.all([
+            provider.orders.fetch(razorpay_order_id), provider.payments.fetch(razorpay_payment_id)
+        ]);
+        const notes = remote.notes as Record<string, unknown>;
+        if (notes?.userId !== userId || (notes.materialId || '') !== (materialId || '') ||
+            (notes.packageId || '') !== (packageId || '') || payment.order_id !== remote.id ||
+            remote.id !== razorpay_order_id || payment.id !== razorpay_payment_id ||
+            payment.status !== 'captured' || payment.currency !== 'INR' || remote.currency !== 'INR' ||
+            Number(payment.amount) !== Number(remote.amount) || Number(remote.amount) <= 0) {
+            return res.status(403).json({ message: 'Payment does not match this purchase' });
+        }
+        itemPrice = Number(remote.amount) / 100;
         const order = await prisma.order.create({
             data: {
                 userId,
                 materialId: materialId || undefined,
                 packageId: packageId || undefined,
+                providerPaymentId: razorpay_payment_id,
                 amount: itemPrice,
                 status: 'COMPLETED',
             },
@@ -172,7 +195,7 @@ export const verifyPayment = async (req: AuthRequest, res: Response) => {
 
         res.status(201).json({ message: 'Payment verified and order confirmed', order });
     } catch (error) {
-        console.error('[Payment] verifyPayment error:', error);
+        if (handleKnownError(error, res)) return;
         res.status(500).json({ message: 'Payment verification failed on server' });
     }
 };

@@ -1,28 +1,19 @@
 import express from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
-import morgan from 'morgan';
-import dotenv from 'dotenv';
-import { PrismaClient } from '@prisma/client';
-import prisma from './utils/prisma';
+
+import 'dotenv/config';
+
 import rateLimit from 'express-rate-limit';
 
-dotenv.config();
-
 const app = express();
+if (process.env.TRUSTED_PROXIES) app.set('trust proxy', process.env.TRUSTED_PROXIES.split(',').map(ip => ip.trim()));
 const PORT = process.env.PORT || 4000;
 
-const isDev = process.env.NODE_ENV === 'development';
-
-if (isDev) {
-    console.log('[DEV] Rate limiting DISABLED — all requests pass through freely.');
-}
-
-// Rate limiting — skip entirely in development (no window accumulation, safe for hot reload)
 const authLimiter = rateLimit({
     windowMs: 15 * 60 * 1000,
-    max: 100,
-    skip: () => isDev,
+    max: 15,
+    skipSuccessfulRequests: true,
     message: { message: 'Too many authentication attempts, please try again later.' },
     standardHeaders: true,
     legacyHeaders: false,
@@ -31,7 +22,6 @@ const authLimiter = rateLimit({
 const generalLimiter = rateLimit({
     windowMs: 15 * 60 * 1000,
     max: 500,
-    skip: () => isDev,
     message: { message: 'Too many requests, please try again later.' },
     standardHeaders: true,
     legacyHeaders: false,
@@ -43,36 +33,23 @@ app.use(cors({
         // Allow requests with no origin (like mobile apps or curl requests)
         if (!origin) return callback(null, true);
 
-        // Allow localhost, ngrok, and Vercel deployments
-        if (
-            origin.startsWith('http://localhost') ||
-            origin.includes('ngrok-free.dev') ||
-            origin.includes('vercel.app') ||
-            origin.includes('rankerdesk.com') ||
-            origin === 'http://16.16.195.102'
-        ) {
-            return callback(null, true);
-        }
-
-        callback(new Error('Not allowed by CORS'));
+        const origins = (process.env.CORS_ORIGINS || 'http://localhost:3000,http://127.0.0.1:3000,https://rankerdesk.com,https://www.rankerdesk.com').split(',').map(value => value.trim());
+        if (origins.includes(origin)) return callback(null, true);
+        callback(Object.assign(new Error('Origin denied'), { status: 403 }));
     },
     credentials: true,
     allowedHeaders: ['Content-Type', 'Authorization', 'ngrok-skip-browser-warning']
 }));
 app.use(generalLimiter);
 app.use(helmet({ crossOriginResourcePolicy: false })); // Allow cross-origin images
-app.use(morgan('dev'));
-app.use(express.json());
+app.use(express.json({ limit: '128kb' }));
 
 import path from 'path';
-app.use(
-    '/storage',
-    express.static(path.join(__dirname, '../storage'))
-);
-
-// Request logger for debugging
-app.use((req, res, next) => {
-    console.log(`[DEBUG] ${req.method} ${req.url}`);
+import { validate } from './middleware/validate';
+app.use('/storage/packages/thumbnails', express.static(path.join(process.env.STORAGE_ROOT || path.join(__dirname, '../storage'), 'packages/thumbnails')));
+app.use('/api', validate);
+app.use('/api', (_req, res, next) => {
+    res.set('Cache-Control', 'private, no-store');
     next();
 });
 
@@ -85,11 +62,15 @@ import notificationRoutes from './routes/notificationRoutes';
 import paymentRoutes from './routes/paymentRoutes';
 import securityRoutes from './routes/securityRoutes';
 
-app.get('/', (req, res) => {
-    res.json({ message: 'All Government Alerts Backend Secure' });
+app.get('/', (_req, res) => {
+    res.json({ message: 'Ranker Desk API' });
 });
 
-app.use('/api/auth', authLimiter, authRoutes);
+app.use(['/api/auth/login','/api/auth/verify-otp','/api/auth/verify-login-2fa','/api/auth/complete-password-change'], authLimiter);
+app.use(['/api/auth/register','/api/auth/resend-otp','/api/auth/request-password-change'], rateLimit({
+    windowMs: 900000, limit: 10, message: { message: 'Too many code requests' }
+}));
+app.use('/api/auth', authRoutes);
 app.use('/api/materials', materialRoutes);
 app.use('/api/packages', packageRoutes);
 app.use('/api/orders', orderRoutes);
@@ -97,7 +78,15 @@ app.use('/api/notifications', notificationRoutes);
 app.use('/api/payment', paymentRoutes);
 app.use('/api/security', securityRoutes);
 
-// Start Server
-app.listen(PORT as number, '0.0.0.0', () => {
+app.use((_req, res) => res.status(404).json({ message: 'Not found' }));
+app.use(((err, _req, res, next) => {
+    if (res.headersSent) return next(err);
+    const status = err.code === 'LIMIT_FILE_SIZE' ? 413 : err.name === 'MulterError' ? 400 :
+        [400, 403, 413, 415].includes(err.status) ? err.status : 500;
+    res.status(status).json({ message: status === 500 ? 'Server error' : 'Request rejected' });
+}) as express.ErrorRequestHandler);
+
+export default app;
+if (require.main === module) app.listen(PORT as number, process.env.HOST || '127.0.0.1', () => {
     console.log(`Server running on port ${PORT}`);
 });

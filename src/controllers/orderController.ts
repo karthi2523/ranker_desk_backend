@@ -1,11 +1,10 @@
+import { firstFileCover, withPackageCover } from '../utils/packageCover';
+import { listOptions } from '../utils/list';
+import { handleKnownError } from '../middleware/errors';
 import { Response } from 'express';
-import { PrismaClient } from '@prisma/client';
 import prisma from '../utils/prisma';
 import { AuthRequest } from '../middleware/auth';
 import { createNotification } from './notificationController';
-
-// const prisma = new PrismaClient(); // Removed local instantiation
-
 
 export const createOrder = async (req: AuthRequest, res: Response) => {
     try {
@@ -30,7 +29,7 @@ export const createOrder = async (req: AuthRequest, res: Response) => {
         // Check if already purchased
         if (materialId) {
             const material = await prisma.material.findUnique({ where: { id: materialId } });
-            if (!material) return res.status(404).json({ message: 'Material not found' });
+            if (!material?.isActive) return res.status(404).json({ message: 'Material not found' });
             itemTitle = material.title;
             itemPrice = material.price;
 
@@ -43,7 +42,7 @@ export const createOrder = async (req: AuthRequest, res: Response) => {
             }
         } else if (packageId) {
             const pkg = await prisma.package.findUnique({ where: { id: packageId } });
-            if (!pkg) return res.status(404).json({ message: 'Package not found' });
+            if (!pkg?.isActive || pkg.visibility !== 'PUBLIC') return res.status(404).json({ message: 'Package not found' });
             itemTitle = pkg.title;
             itemPrice = pkg.price;
 
@@ -56,7 +55,7 @@ export const createOrder = async (req: AuthRequest, res: Response) => {
             }
         }
 
-        // Create Order (Mock Payment Success)
+        if (itemPrice !== 0) return res.status(402).json({ message: 'Payment required' });
         const order = await prisma.order.create({
             data: {
                 userId,
@@ -91,6 +90,7 @@ export const createOrder = async (req: AuthRequest, res: Response) => {
 
         res.status(201).json(order);
     } catch (error) {
+        if (handleKnownError(error, res)) return;
         res.status(500).json({ message: 'Server error' });
     }
 };
@@ -99,19 +99,22 @@ export const listOrders = async (req: AuthRequest, res: Response) => {
     try {
         const userId = req.user?.userId;
         const orders = await prisma.order.findMany({
+            ...listOptions(req),
             where: { userId },
             include: {
                 material: {
-                    select: { title: true, price: true }
+                    select: { title: true, price: true, thumbnail: true }
                 },
                 package: {
-                    select: { title: true, price: true }
+                    select: { title: true, price: true, thumbnail: true, packageFiles: firstFileCover }
                 }
             },
-            orderBy: { createdAt: 'desc' }
         });
-        res.json(orders);
+        res.json(orders.map(order => ({
+            ...order, package: order.package && withPackageCover(order.package)
+        })));
     } catch (error) {
+        if (handleKnownError(error, res)) return;
         res.status(500).json({ message: 'Server error' });
     }
 };
@@ -120,15 +123,16 @@ export const listOrders = async (req: AuthRequest, res: Response) => {
 export const adminListOrders = async (req: AuthRequest, res: Response) => {
     try {
         const orders = await prisma.order.findMany({
+            ...listOptions(req),
             include: {
                 user: { select: { email: true, name: true } },
                 material: { select: { title: true } },
                 package: { select: { title: true } }
             },
-            orderBy: { createdAt: 'desc' }
         });
         res.json(orders);
     } catch (error) {
+        if (handleKnownError(error, res)) return;
         res.status(500).json({ message: 'Server error' });
     }
 };

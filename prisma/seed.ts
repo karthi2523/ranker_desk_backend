@@ -1,38 +1,17 @@
-import prisma from '../src/utils/prisma'
-import bcrypt from 'bcryptjs'
+import prisma from '../src/utils/prisma';
+import bcrypt from 'bcryptjs';
 
 async function main() {
-    const admins = [
-        { email: 'karthikarthi28525@gmail.com', name: 'Karthi', password: 'Karthi@1718' },
-
-        { email: 'chandrasekhargollaprolu@gmail.com', name: 'Chandrasekhar', password: 'material@123' },
-    ]
-
-    for (const admin of admins) {
-        const passwordHash = await bcrypt.hash(admin.password, 10)
-        await prisma.user.upsert({
-            where: { email: admin.email },
-            update: { passwordHash, role: 'ADMIN', isVerified: true },
-            create: {
-                email: admin.email,
-                name: admin.name,
-                passwordHash,
-                role: 'ADMIN',
-                isVerified: true,
-            },
-        })
-        console.log(`✅ Admin seeded: ${admin.email}`)
+    const email = process.env.ADMIN_EMAIL;
+    const password = process.env.ADMIN_PASSWORD;
+    if (!email || !password || password.length < 14 || Buffer.byteLength(password) > 72) {
+        throw new Error('Provide ADMIN_EMAIL and a unique ADMIN_PASSWORD (14 characters minimum, 72 bytes maximum)');
     }
-
-    console.log('🎉 Seed complete!')
+    await prisma.user.create({ data: {
+        email, passwordHash: await bcrypt.hash(password, 12), isVerified: true, role: 'ADMIN'
+    } });
 }
-
-main()
-    .then(async () => {
-        await prisma.$disconnect()
-    })
-    .catch(async (e) => {
-        console.error(e)
-        await prisma.$disconnect()
-        process.exit(1)
-    })
+main().catch(() => {
+    console.error('Admin creation failed. Check credentials, database and whether the account already exists.');
+    process.exitCode = 1;
+}).finally(() => prisma.$disconnect());

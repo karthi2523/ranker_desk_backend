@@ -1,3 +1,4 @@
+import { handleKnownError } from '../middleware/errors';
 import { Response } from 'express';
 import { AuthRequest } from '../middleware/auth';
 import prisma from '../utils/prisma';
@@ -17,7 +18,7 @@ export const logSecurityEvent = async (req: AuthRequest, res: Response) => {
 
         const ip = req.ip || req.headers['x-forwarded-for'] || 'unknown';
 
-        const securityEvent = await prisma.securityEvent.create({
+        await prisma.securityEvent.create({
             data: {
                 userId,
                 eventType,
@@ -43,7 +44,8 @@ export const logSecurityEvent = async (req: AuthRequest, res: Response) => {
 
         res.status(201).json({ message: 'Event logged successfully' });
     } catch (error) {
-        console.error('Error logging security event:', error);
+        if (handleKnownError(error, res)) return;
+
         res.status(500).json({ message: 'Internal server error' });
     }
 };

@@ -1,20 +1,22 @@
+import { listOptions } from '../utils/list';
+import { handleKnownError } from '../middleware/errors';
 import { Request, Response } from 'express';
 import bcrypt from 'bcryptjs';
 
 import prisma from '../utils/prisma';
-import { generateTokens, generateDeviceFingerprint } from '../utils/jwt';
+import { issueAccessToken, sessionHash, otpDigest, generateDeviceFingerprint } from '../utils/jwt';
 import { AuthRequest } from '../middleware/auth';
-import { sendOtpEmail } from '../utils/email';
+import { sendOtpEmail, isEmailConfigured } from '../utils/email';
 import { createNotification } from './notificationController';
 import { randomInt } from 'crypto';
-
-// const prisma = new PrismaClient(); // Removed local instantiation
-
 
 export const register = async (req: Request, res: Response) => {
     try {
         const { email, password, name, phone } = req.body;
 
+        if (!isEmailConfigured()) {
+            return res.status(503).json({ message: 'Email verification is unavailable' });
+        }
         const existingUser = await prisma.user.findUnique({ where: { email } });
         if (existingUser) {
             return res.status(400).json({ message: 'User already exists' });
@@ -26,27 +28,15 @@ export const register = async (req: Request, res: Response) => {
         });
 
         // Generate OTP: Cryptographically secure
-        const otpCode = randomInt(100000, 999999).toString();
-        const expiresAt = new Date(Date.now() + 10 * 60 * 1000); // 10 minutes
-
-        await prisma.otp.create({
-            data: {
-                email,
-                code: otpCode,
-                expiresAt,
-            },
-        });
-
-        // Send Email
-        await sendOtpEmail(email, otpCode);
+        await sendChallenge(email, 'verify');
 
         // Create Notification
         await createNotification(user.id, 'Verification Code Sent', 'Your email verification code has been sent to your inbox.', 'INFO');
 
         res.status(201).json({ message: 'User registered successfully. Please verify your email.', userId: user.id });
     } catch (error) {
-        console.error(error);
-        res.status(500).json({ message: 'Server error', error });
+        if (handleKnownError(error, res)) return;
+        res.status(500).json({ message: 'Server error' });
     }
 };
 
@@ -55,25 +45,21 @@ export const verifyOtp = async (req: Request, res: Response) => {
         const { email, code } = req.body;
 
         const otpRecord = await prisma.otp.findFirst({
-            where: { email, code },
+            where: { email, code: { startsWith: 'verify:' } },
             orderBy: { createdAt: 'desc' },
         });
 
-        if (!otpRecord || otpRecord.expiresAt < new Date()) {
+        if (!otpRecord || otpRecord.expiresAt <= new Date() || otpRecord.code !== otpDigest(email, 'verify', code)) {
             return res.status(400).json({ message: 'Invalid or expired OTP' });
         }
 
-        // Mark user as verified
-        await prisma.user.update({
-            where: { email },
-            data: { isVerified: true },
-        });
-
-        // Clean up OTPs
-        await prisma.otp.deleteMany({ where: { email } });
-
-        res.json({ message: 'Email verified successfully' });
+        const user = await prisma.user.findUnique({ where: { email } });
+        if (!user || user.isVerified || user.role !== 'USER') {
+            return res.status(400).json({ message: 'Invalid or expired OTP' });
+        }
+        return await startSession(req, res, user, otpRecord);
     } catch (error) {
+        if (handleKnownError(error, res)) return;
         res.status(500).json({ message: 'Server error' });
     }
 };
@@ -87,25 +73,20 @@ export const resendOtp = async (req: Request, res: Response) => {
             return res.status(404).json({ message: 'User not found' });
         }
 
+        const purpose = user.role === 'ADMIN' ? 'admin' : 'verify';
+        if ((user.isVerified || purpose === 'admin') && (user.role !== 'ADMIN' || !await prisma.otp.findFirst({
+            where: { email, code: { startsWith: 'admin:' }, expiresAt: { gt: new Date() } }
+        }))) return res.status(403).json({ message: 'Sign in again to request a code' });
+
         // Generate new OTP: Cryptographically secure
-        const otpCode = randomInt(100000, 999999).toString();
-        const expiresAt = new Date(Date.now() + 10 * 60 * 1000);
-
-        await prisma.otp.create({
-            data: {
-                email,
-                code: otpCode,
-                expiresAt,
-            },
-        });
-
-        await sendOtpEmail(email, otpCode);
+        await sendChallenge(email, purpose);
 
         // Create Notification
         await createNotification(user.id, 'New OTP Sent', 'A new verification code has been sent to your email.', 'INFO');
 
         res.json({ message: 'New OTP sent to your email' });
     } catch (error) {
+        if (handleKnownError(error, res)) return;
         res.status(500).json({ message: 'Server error' });
     }
 };
@@ -124,12 +105,9 @@ export const login = async (req: Request, res: Response) => {
             return res.status(401).json({ message: 'Invalid credentials' });
         }
 
-        if (!user.isVerified) {
+        if (!user.isVerified && user.role !== 'ADMIN') {
             // Generate and send OTP automatically on login attempt
-            const otpCode = randomInt(100000, 999999).toString();
-            const expiresAt = new Date(Date.now() + 10 * 60 * 1000);
-            await prisma.otp.create({ data: { email, code: otpCode, expiresAt } });
-            await sendOtpEmail(email, otpCode);
+            await sendChallenge(email, 'verify');
 
             return res.status(403).json({
                 message: 'Account unverified. A new code has been sent to your email.',
@@ -139,10 +117,7 @@ export const login = async (req: Request, res: Response) => {
 
         // ADMIN 2FA: Enforce OTP for all Admin logins
         if (user.role === 'ADMIN') {
-            const otpCode = randomInt(100000, 999999).toString();
-            const expiresAt = new Date(Date.now() + 10 * 60 * 1000);
-            await prisma.otp.create({ data: { email, code: otpCode, expiresAt } });
-            await sendOtpEmail(email, otpCode);
+            await sendChallenge(email, 'admin');
 
             return res.json({
                 message: 'Two-factor authentication required. Check your email.',
@@ -151,167 +126,33 @@ export const login = async (req: Request, res: Response) => {
         }
 
         // SINGLE SESSION ENFORCEMENT: Prevent login if active session exists on another device
-        const { deviceFingerprint: providedFingerprint, forceLogin } = req.body;
-
-        const activeSessions = await prisma.session.findMany({
-            where: { userId: user.id, isActive: true },
-        });
-
-        // Ensure we only block if the active session is actually from a DIFFERENT device.
-        const otherDeviceActive = activeSessions.find((s: any) => s.deviceFingerprint !== providedFingerprint);
-
-        if (otherDeviceActive) {
-            if (!forceLogin) {
-                // Ask the frontend to show the "Sign In Anyway" option
-                return res.status(403).json({
-                    message: 'Account is already logged in on another device.',
-                    activeSessionExists: true
-                });
-            }
-            // User explicitly chose to kick all other sessions
-            await prisma.session.updateMany({
-                where: { userId: user.id, isActive: true },
-                data: { isActive: false },
-            });
-        }
-
-        // Create or Update session
-        const deviceFingerprint = providedFingerprint || generateDeviceFingerprint();
-        const tokenPayload = { userId: user.id, role: user.role };
-        const { accessToken, refreshToken } = generateTokens(tokenPayload);
-        const refreshTokenHash = await bcrypt.hash(refreshToken, 10);
-        // Check if a session already exists for this device
-        const existingSession = await prisma.session.findFirst({
-            where: { userId: user.id, deviceFingerprint }
-        });
-
-        if (existingSession) {
-            await prisma.session.update({
-                where: { id: existingSession.id },
-                data: {
-                    tokenHash: refreshTokenHash,
-                    isActive: true, // Reactivate if it was logged out
-                    lastActiveAt: new Date(),
-                    expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000), // 7 days
-                }
-            });
-        } else {
-            await prisma.session.create({
-                data: {
-                    userId: user.id,
-                    tokenHash: refreshTokenHash,
-                    deviceFingerprint,
-                    isActive: true,
-                    expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000), // 7 days
-                },
-            });
-        }
-
-        res.json({
-            message: 'Login successful',
-            accessToken,
-            refreshToken,
-            user: { id: user.id, email: user.email, name: user.name, phone: user.phone, role: user.role },
-        });
+        return await startSession(req, res, user);
     } catch (error) {
-        console.error(error);
+        if (handleKnownError(error, res)) return;
         res.status(500).json({ message: 'Server error' });
     }
 };
 
 export const verifyLogin2fa = async (req: Request, res: Response) => {
     try {
-        const { email, code, deviceFingerprint: providedFingerprint } = req.body;
+        const { email, code } = req.body;
 
         const user = await prisma.user.findUnique({ where: { email } });
         if (!user) return res.status(404).json({ message: 'User not found' });
 
+        if (user.role !== 'ADMIN') return res.status(403).json({ message: 'Invalid challenge' });
         const otpRecord = await prisma.otp.findFirst({
-            where: { email, code },
+            where: { email, code: { startsWith: 'admin:' } },
             orderBy: { createdAt: 'desc' },
         });
 
-        if (!otpRecord || otpRecord.expiresAt < new Date()) {
+        if (!otpRecord || otpRecord.expiresAt <= new Date() || otpRecord.code !== otpDigest(email, 'admin', code)) {
             return res.status(400).json({ message: 'Invalid or expired OTP' });
         }
 
-        // NOTE: We don't delete the OTP here yet. 
-        // If the session check below fails (403), the user needs to try again with the SAME code.
-        // We only delete it after successful login.
-
-        // SINGLE SESSION ENFORCEMENT
-        const { forceLogin } = req.body;
-
-        console.log(`[AUTH] 2FA Verify for ${email}. forceLogin: ${forceLogin}, fingerprint: ${providedFingerprint}`);
-
-        const activeSessions = await prisma.session.findMany({
-            where: { userId: user.id, isActive: true },
-        });
-
-        console.log(`[AUTH] Found ${activeSessions.length} active sessions.`);
-
-        const otherDeviceActive = activeSessions.find((s: any) => s.deviceFingerprint !== providedFingerprint);
-
-        if (otherDeviceActive) {
-            console.log(`[AUTH] Other device active: ${otherDeviceActive.deviceFingerprint}`);
-            if (!forceLogin) {
-                console.log(`[AUTH] Blocking login - active session exists.`);
-                return res.status(403).json({
-                    message: 'Account is already logged in on another device.',
-                    activeSessionExists: true
-                });
-            }
-            console.log(`[AUTH] forceLogin is TRUE. Terminating other sessions...`);
-            // User explicitly chose to kick all other sessions
-            await prisma.session.updateMany({
-                where: { userId: user.id, isActive: true },
-                data: { isActive: false },
-            });
-        }
-
-        const deviceFingerprint = providedFingerprint || generateDeviceFingerprint();
-        const tokenPayload = { userId: user.id, role: user.role };
-        const { accessToken, refreshToken } = generateTokens(tokenPayload);
-        const refreshTokenHash = await bcrypt.hash(refreshToken, 10);
-
-        // Check if a session already exists for this device (Same logic as login)
-        const existingSession = await prisma.session.findFirst({
-            where: { userId: user.id, deviceFingerprint }
-        });
-
-        if (existingSession) {
-            await prisma.session.update({
-                where: { id: existingSession.id },
-                data: {
-                    tokenHash: refreshTokenHash,
-                    isActive: true,
-                    lastActiveAt: new Date(),
-                    expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
-                }
-            });
-        } else {
-            await prisma.session.create({
-                data: {
-                    userId: user.id,
-                    tokenHash: refreshTokenHash,
-                    deviceFingerprint,
-                    isActive: true,
-                    expiresAt: new Date(Date.now() + 7 * 24 * 60 * 60 * 1000),
-                },
-            });
-        }
-
-        // ONLY NOW: Clean up OTPs since login is finalized
-        await prisma.otp.deleteMany({ where: { email } });
-
-        res.json({
-            message: '2FA Verified',
-            accessToken,
-            refreshToken,
-            user: { id: user.id, email: user.email, name: user.name, phone: user.phone, role: user.role },
-        });
+        return await startSession(req, res, user, otpRecord);
     } catch (error) {
-        console.error(error);
+        if (handleKnownError(error, res)) return;
         res.status(500).json({ message: 'Server error' });
     }
 };
@@ -321,12 +162,15 @@ export const logout = async (req: AuthRequest, res: Response) => {
         const userId = req.user?.userId;
         if (userId) {
             await prisma.session.updateMany({
-                where: { userId, isActive: true },
+                where: { userId, isActive: true,
+                    ...(req.body?.exceptCurrent === true ? { tokenHash: { not: sessionHash(req.user!.sid) } } : {})
+                },
                 data: { isActive: false },
             });
         }
         res.json({ message: 'Logged out successfully' });
     } catch (error) {
+        if (handleKnownError(error, res)) return;
         res.status(500).json({ message: 'Server error' });
     }
 };
@@ -340,6 +184,7 @@ export const getMe = async (req: AuthRequest, res: Response) => {
         });
         res.json(user);
     } catch (error) {
+        if (handleKnownError(error, res)) return;
         res.status(500).json({ message: 'Server error' });
     }
 };
@@ -361,7 +206,7 @@ export const updateProfile = async (req: AuthRequest, res: Response) => {
 
         res.json({ message: 'Profile updated successfully', user: updatedUser });
     } catch (error) {
-        console.error(error);
+        if (handleKnownError(error, res)) return;
         res.status(500).json({ message: 'Server error' });
     }
 };
@@ -370,11 +215,12 @@ export const getSessions = async (req: AuthRequest, res: Response) => {
     try {
         const userId = req.user?.userId;
         const sessions = await prisma.session.findMany({
-            where: { userId, isActive: true },
+            where: { userId, isActive: true, expiresAt: { gt: new Date() } },
             orderBy: { lastActiveAt: 'desc' }
         });
-        res.json(sessions);
+        res.json(sessions.map(({ tokenHash, ...session }) => session));
     } catch (error) {
+        if (handleKnownError(error, res)) return;
         res.status(500).json({ message: 'Server error' });
     }
 };
@@ -399,7 +245,7 @@ export const revokeSession = async (req: AuthRequest, res: Response) => {
 
         res.json({ message: 'Session revoked successfully' });
     } catch (error) {
-        console.error(error);
+        if (handleKnownError(error, res)) return;
         res.status(500).json({ message: 'Server error' });
     }
 };
@@ -407,11 +253,12 @@ export const revokeSession = async (req: AuthRequest, res: Response) => {
 export const listUsers = async (req: AuthRequest, res: Response) => {
     try {
         const users = await prisma.user.findMany({
+            ...listOptions(req),
             select: { id: true, email: true, name: true, role: true, createdAt: true },
-            orderBy: { createdAt: 'desc' }
         });
         res.json(users);
     } catch (error) {
+        if (handleKnownError(error, res)) return;
         res.status(500).json({ message: 'Server error' });
     }
 };
@@ -431,24 +278,13 @@ export const requestPasswordChange = async (req: AuthRequest, res: Response) => 
             return res.status(401).json({ message: 'Current password is incorrect' });
         }
 
-        const otpCode = randomInt(100000, 999999).toString();
-        const expiresAt = new Date(Date.now() + 10 * 60 * 1000); // 10 minutes
-
-        await prisma.otp.create({
-            data: {
-                email: user.email,
-                code: otpCode,
-                expiresAt,
-            },
-        });
-
-        await sendOtpEmail(user.email, otpCode);
+        await sendChallenge(user.email, 'password');
 
         await createNotification(user.id, 'Password Change OTP', 'A verification code for your password change has been sent to your email.', 'WARNING');
 
         res.json({ message: 'Verification code sent to your email' });
     } catch (error) {
-        console.error(error);
+        if (handleKnownError(error, res)) return;
         res.status(500).json({ message: 'Server error' });
     }
 };
@@ -464,32 +300,29 @@ export const completePasswordChange = async (req: AuthRequest, res: Response) =>
         }
 
         const otpRecord = await prisma.otp.findFirst({
-            where: { email: user.email, code },
+            where: { email: user.email, code: { startsWith: 'password:' } },
             orderBy: { createdAt: 'desc' },
         });
 
-        if (!otpRecord || otpRecord.expiresAt < new Date()) {
+        if (!otpRecord || otpRecord.expiresAt <= new Date() || otpRecord.code !== otpDigest(user.email, 'password', code)) {
             return res.status(400).json({ message: 'Invalid or expired OTP' });
         }
 
+        await consumeCode(otpRecord);
         const passwordHash = await bcrypt.hash(newPassword, 10);
-        await prisma.user.update({
-            where: { id: userId },
-            data: { passwordHash },
-        });
-
-        // Clean up OTPs
-        await prisma.otp.deleteMany({ where: { email: user.email } });
+        await prisma.$transaction([
+            prisma.user.update({ where: { id: userId }, data: { passwordHash } }),
+            prisma.session.updateMany({ where: { userId }, data: { isActive: false } })
+        ]);
 
         res.json({ message: 'Password updated successfully' });
     } catch (error) {
-        console.error(error);
+        if (handleKnownError(error, res)) return;
         res.status(500).json({ message: 'Server error' });
     }
 };
 
 export const deleteUser = async (req: AuthRequest, res: Response) => {
-    console.log(`[AUTH] Purge request received for UID: ${req.params.id}`);
     try {
         const { id } = req.params as { id: string };
 
@@ -503,11 +336,14 @@ export const deleteUser = async (req: AuthRequest, res: Response) => {
             return res.status(404).json({ message: 'Entity not found in registry.' });
         }
 
-        await prisma.user.delete({ where: { id } });
+        await prisma.$transaction([
+            prisma.otp.deleteMany({ where: { email: user.email } }),
+            prisma.user.delete({ where: { id } })
+        ]);
 
         res.json({ message: 'Entity purged from registry successfully.' });
     } catch (error) {
-        console.error(error);
+        if (handleKnownError(error, res)) return;
         res.status(500).json({ message: 'Server error during purge operation.' });
     }
 };
@@ -517,6 +353,7 @@ export const updateUserRole = async (req: AuthRequest, res: Response) => {
         const { id } = req.params as { id: string };
         const { role } = req.body as { role: 'USER' | 'ADMIN' };
 
+        if (!['USER','ADMIN'].includes(role)) return res.status(400).json({ message: 'Invalid role' });
         // Prevent self-role-change to avoid locking self out of admin
         if (id === (req.user?.userId as string)) {
             return res.status(400).json({ message: 'Administrative override locked: self-demotion prevented.' });
@@ -524,12 +361,73 @@ export const updateUserRole = async (req: AuthRequest, res: Response) => {
 
         const user = await prisma.user.update({
             where: { id },
-            data: { role }
+            select: { id: true, name: true, email: true, role: true },
+            data: { role, sessions: { updateMany: { where: { isActive: true }, data: { isActive: false } } } }
         });
 
         res.json({ message: `Personnel role updated to ${role} successfully.`, user });
     } catch (error) {
-        console.error(error);
+        if (handleKnownError(error, res)) return;
         res.status(500).json({ message: 'Failed to update personnel status.' });
     }
 };
+
+async function consumeCode(record: { id: string; email: string; code: string }) {
+    await prisma.$transaction(async tx => {
+        await tx.otp.delete({ where: { id: record.id } });
+        await tx.otp.deleteMany({ where: { email: record.email, code: { startsWith: record.code.split(':')[0] + ':' } } });
+    });
+}
+
+async function startSession(req: Request, res: Response, user: import('@prisma/client').User, challenge?: { id: string }) {
+    const deviceFingerprint = req.body.deviceFingerprint || generateDeviceFingerprint();
+    const { accessToken, tokenHash } = issueAccessToken(user);
+    const accepted = await prisma.$transaction(async tx => {
+        const userId = user.id;
+        await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${userId} FOR UPDATE`;
+        const current = await tx.user.findUnique({ where: { id: userId } });
+        if (!current || current.role !== user.role || current.passwordHash !== user.passwordHash) return 'expired';
+        if (current.isVerified !== user.isVerified || (!challenge && (!current.isVerified || current.role === 'ADMIN'))) {
+            return 'expired';
+        }
+        const other = await tx.session.findFirst({
+            where: { userId, isActive: true, expiresAt: { gt: new Date() }, deviceFingerprint: { not: deviceFingerprint } }
+        });
+        if (other && !req.body.forceLogin) return 'busy';
+        if (challenge) {
+            const consumed = await tx.otp.deleteMany({ where: { id: challenge.id, expiresAt: { gt: new Date() } } });
+            if (!consumed.count) return 'expired';
+            const prefix = current.role === 'ADMIN' ? 'admin:' : 'verify:';
+            await tx.otp.deleteMany({ where: { email: user.email, code: { startsWith: prefix } } });
+            if (!current.isVerified) {
+                await tx.user.update({ where: { id: userId }, data: { isVerified: true } });
+            }
+        }
+        await tx.session.updateMany({ where: { userId, isActive: true }, data: { isActive: false } });
+        const previous = await tx.session.findFirst({ where: { userId, deviceFingerprint } });
+        const data = { tokenHash, isActive: true, lastActiveAt: new Date(), expiresAt: new Date(Date.now() + 900000) };
+        if (previous) await tx.session.update({ where: { id: previous.id }, data });
+        else await tx.session.create({ data: { userId, deviceFingerprint, ...data } });
+        return 'ok';
+    });
+    if (accepted === 'busy') return res.status(403).json({ activeSessionExists: true, message: 'Account is already logged in on another device.' });
+    if (accepted !== 'ok') return res.status(401).json({ message: 'Please sign in again' });
+    const { id, name, email, phone, role } = user;
+    return res.json({ message: 'Login successful', accessToken, user: { id, name, email, phone, role } });
+}
+
+async function sendChallenge(email: string, purpose: 'verify' | 'admin' | 'password') {
+    const code = randomInt(100000, 1000000).toString();
+    const expiresAt = new Date(Date.now() + 600000);
+    const record = await prisma.$transaction(async tx => {
+        await tx.$queryRaw`SELECT id FROM "User" WHERE email = ${email} FOR UPDATE`;
+        await tx.otp.deleteMany({ where: { email, code: { startsWith: purpose + ':' } } });
+        return tx.otp.create({ data: { email, code: otpDigest(email, purpose, code), expiresAt } });
+    });
+    try {
+        await sendOtpEmail(email, code);
+    } catch {
+        await prisma.otp.deleteMany({ where: { id: record.id } });
+        throw new Error('Email delivery failed');
+    }
+}

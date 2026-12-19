@@ -1,6 +1,5 @@
 generator client {
   provider        = "prisma-client-js"
-  previewFeatures = ["driverAdapters"]
 }
 
 datasource db {
@@ -34,6 +33,7 @@ model Notification {
   createdAt DateTime @default(now())
 
   user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  @@index([userId, createdAt])
 }
 
 model Otp {
@@ -42,12 +42,13 @@ model Otp {
   code      String
   expiresAt DateTime
   createdAt DateTime @default(now())
+  @@index([email, createdAt])
 }
 
 model Session {
   id                String   @id @default(uuid())
   userId            String
-  tokenHash         String   @unique // Hash of the refresh token
+  tokenHash         String   @unique // SHA-256 of session nonce
   deviceFingerprint String?
   isActive          Boolean  @default(true)
   lastActiveAt      DateTime @default(now())
@@ -55,9 +56,11 @@ model Session {
   createdAt         DateTime @default(now())
 
   user              User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  @@index([userId, isActive, expiresAt])
 }
 
 model Material {
+  thumbnail   String?
   id          String   @id @default(uuid())
   title       String
   description String?
@@ -93,6 +96,7 @@ model Order {
   userId     String
   materialId String?  // Made optional because an order can be for a package instead
   packageId  String?  // New field for package orders
+  providerPaymentId String? @unique
   amount     Float
   status     String   @default("COMPLETED") // PENDING, COMPLETED, FAILED
   createdAt  DateTime @default(now())
@@ -100,6 +104,7 @@ model Order {
   user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
   material   Material? @relation(fields: [materialId], references: [id])
   package    Package?  @relation(fields: [packageId], references: [id])
+  @@index([userId, createdAt])
 }
 
 model SecurityEvent {
@@ -113,6 +118,7 @@ model SecurityEvent {
 }
 
 model PackageFile {
+  thumbnail        String?
   id               String   @id @default(uuid())
   packageId        String
   displayName      String
@@ -125,4 +131,5 @@ model PackageFile {
   createdAt        DateTime @default(now())
 
   package          Package  @relation(fields: [packageId], references: [id], onDelete: Cascade)
+  @@index([packageId, sortOrder])
 }
