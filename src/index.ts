@@ -9,9 +9,10 @@ import 'dotenv/config';
 import { rateLimit } from 'express-rate-limit';
 
 const app = express();
+const isManagedHost = Boolean(process.env.RENDER || process.env.NORTHFLANK || process.env.NF_JOB_NAME);
 if (process.env.TRUSTED_PROXIES) {
     app.set('trust proxy', process.env.TRUSTED_PROXIES.split(',').map(ip => ip.trim()));
-} else if (process.env.RENDER) {
+} else if (isManagedHost || process.env.TRUST_PROXY === '1') {
     app.set('trust proxy', 1);
 }
 const PORT = process.env.PORT || 4000;
@@ -153,7 +154,7 @@ app.use(((err, _req, res, next) => {
 }) as express.ErrorRequestHandler);
 
 export default app;
-const HOST = process.env.HOST || (process.env.RENDER ? '0.0.0.0' : '127.0.0.1');
+const HOST = process.env.HOST || (isManagedHost || process.env.NODE_ENV === 'production' ? '0.0.0.0' : '127.0.0.1');
 if (require.main === module) app.listen(PORT as number, HOST, () => {
     console.log(`Server running on ${HOST}:${PORT}`);
 });

@@ -24,14 +24,28 @@ export function getCashfreeConfig(): CashfreeConfig | null {
     const secretKey = process.env.CASHFREE_SECRET_KEY?.trim();
     if (!appId || !secretKey) return null;
 
-    const rawEnv = (process.env.CASHFREE_ENV || 'SANDBOX').trim().toUpperCase();
-    if (rawEnv !== 'SANDBOX' && rawEnv !== 'PRODUCTION') return null;
+    const rawEnv = process.env.CASHFREE_ENV?.trim().toUpperCase();
+    // Require explicit SANDBOX or PRODUCTION in production deployments to prevent silent misconfiguration
+    const resolvedEnv = rawEnv || (process.env.NODE_ENV === 'production' ? '' : 'SANDBOX');
+    if (resolvedEnv !== 'SANDBOX' && resolvedEnv !== 'PRODUCTION') return null;
 
-    const env = rawEnv === 'PRODUCTION' ? CFEnvironment.PRODUCTION : CFEnvironment.SANDBOX;
+    const isProdSecret = secretKey.startsWith('cfsk_ma_prod_');
+    const isTestSecret = secretKey.startsWith('cfsk_ma_test_');
+    if ((resolvedEnv === 'PRODUCTION' && isTestSecret) || (resolvedEnv === 'SANDBOX' && isProdSecret)) {
+        if (!warnedKeyMismatch) {
+            warnedKeyMismatch = true;
+            console.error(
+                `[Cashfree] Environment mismatch: CASHFREE_ENV=${resolvedEnv} does not match the configured secret key prefix.`
+            );
+        }
+        return null;
+    }
+
+    const env = resolvedEnv === 'PRODUCTION' ? CFEnvironment.PRODUCTION : CFEnvironment.SANDBOX;
     const apiVersion = process.env.CASHFREE_API_VERSION?.trim() || undefined;
     if (apiVersion && !/^\d{4}-\d{2}-\d{2}$/.test(apiVersion)) return null;
 
-    return { appId, secretKey, env, envName: rawEnv, apiVersion };
+    return { appId, secretKey, env, envName: resolvedEnv, apiVersion };
 }
 
 export function isCashfreeConfigured(): boolean {
@@ -143,18 +157,41 @@ function optionalHttpsUrl(value: string | undefined): string | undefined {
 }
 
 export function buildReturnUrl(merchantOrderId: string): string {
+    const envName = (process.env.CASHFREE_ENV || '').trim().toUpperCase();
+    const requireHttps = envName === 'PRODUCTION';
     const configured = process.env.CASHFREE_RETURN_URL?.trim();
     if (configured) {
-        if (configured.includes('{order_id}')) return configured;
+        if (configured.includes('{order_id}')) {
+            if (requireHttps && !configured.startsWith('https://')) {
+                throw new Error('CASHFREE_RETURN_URL must use HTTPS in PRODUCTION mode');
+            }
+            return configured;
+        }
         try {
             const url = new URL(configured);
+            if (requireHttps && url.protocol !== 'https:') {
+                throw new Error('CASHFREE_RETURN_URL must use HTTPS in PRODUCTION mode');
+            }
             url.searchParams.set('merchantOrderId', merchantOrderId);
             return url.toString();
-        } catch {
-            // Fall back to FRONTEND_URL below
+        } catch (err) {
+            if (requireHttps) throw err;
+            // Fall back to FRONTEND_URL below in non-production environments
         }
     }
-    return `${getFrontendBaseUrl()}/payment/return?merchantOrderId=${encodeURIComponent(merchantOrderId)}`;
+    const baseUrl = getFrontendBaseUrl();
+    if (requireHttps) {
+        let parsed: URL;
+        try {
+            parsed = new URL(baseUrl);
+        } catch {
+            throw new Error('FRONTEND_URL must be a valid HTTPS URL in PRODUCTION mode');
+        }
+        if (parsed.protocol !== 'https:') {
+            throw new Error('FRONTEND_URL must use HTTPS in PRODUCTION mode');
+        }
+    }
+    return `${baseUrl}/payment/return?merchantOrderId=${encodeURIComponent(merchantOrderId)}`;
 }
 
 export function extractCashfreeError(error: unknown): { status?: number; code?: string; type?: string } {

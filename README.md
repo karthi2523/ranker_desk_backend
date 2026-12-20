@@ -66,13 +66,14 @@ POST /api/orders accepts free items only. Paid checkout uses Cashfree Payment Ga
 Handles `COMPLETED`, `PENDING`, `FAILED`, `CANCELLED`, `EXPIRED`, and `REFUNDED` states. Historical `PHONEPE` orders remain untouched and preserve existing course/PDF access; status/verify checks on legacy orders return their stored DB state without calling Cashfree.
 
 ### Frontend compatibility note
-Existing checkout pages that previously expected a `redirectUrl` should load Cashfree JS SDK v3 (`https://sdk.cashfree.com/js/v3/cashfree.js`) and call `Cashfree({ mode: "sandbox" }).checkout({ paymentSessionId, redirectTarget: "_modal" })` (or `"_self"`), then verify with `POST /api/payment/verify` or `GET /api/payment/status/:merchantOrderId`.
+The frontend (`https://rankerdesk.com`) uses `@cashfreepayments/cashfree-js` (Cashfree JS SDK v3) and selects `mode` from the backend `environment` response (`PRODUCTION` -> `"production"`, `SANDBOX` -> `"sandbox"`), then verifies every result via `POST /api/payment/verify` or `GET /api/payment/status/:merchantOrderId`.
 
-### Render deployment
+### Northflank + Neon PostgreSQL deployment
 - **Build command:** `npm ci && npx prisma generate && npm run build`
 - **Start command:** `npx prisma migrate deploy && npm start`
-- When `RENDER` is set, the server binds to `0.0.0.0` automatically and enables `trust proxy` (`1`) unless `HOST`/`TRUSTED_PROXIES` are explicitly provided.
-- Set `DATABASE_URL`, `JWT_SECRET`, `FRONTEND_URL`, `CORS_ORIGIN`, `SMTP_*`, `CASHFREE_ENV`, `CASHFREE_APP_ID`, `CASHFREE_SECRET_KEY`, and `CASHFREE_NOTIFY_URL=https://<your-render-service>/api/payment/webhook` in Render environment settings (copy template from `.env.example`).
+- When `RENDER`, `NORTHFLANK`, `NF_JOB_NAME`, or `NODE_ENV=production` is set, the server binds to `0.0.0.0` automatically. `trust proxy` defaults to `1` on managed hosts (or when `TRUST_PROXY=1`); override with `HOST` / `TRUSTED_PROXIES`.
+- Set `DATABASE_URL` (Neon pooled URL with `sslmode=require`), `JWT_SECRET`, `FRONTEND_URL=https://rankerdesk.com`, `CORS_ORIGIN=https://rankerdesk.com`, `CORS_ORIGINS=https://rankerdesk.com,https://www.rankerdesk.com`, `SMTP_*`, `CASHFREE_ENV=PRODUCTION`, `CASHFREE_APP_ID`, `CASHFREE_SECRET_KEY`, `CASHFREE_NOTIFY_URL=https://<your-backend>.northflank.app/api/payment/webhook`, and `CASHFREE_RETURN_URL=https://rankerdesk.com/payment/return` in Northflank (see `.env.example`).
+- Note: Historical `PHONEPE`/`RAZORPAY` orders in PostgreSQL remain untouched for existing user access; do not remove migration `004_phonepe_payments` or delete legacy rows.
 
 ## API and verification
 

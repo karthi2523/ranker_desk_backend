@@ -112,7 +112,7 @@ export const listOrders = async (req: AuthRequest, res: Response) => {
                 }
             },
         });
-        res.json(orders.map(order => ({
+        res.json(orders.map(({ paymentSessionId: _session, ...order }) => ({
             ...order, package: order.package && withPackageCover(order.package)
         })));
     } catch (error) {
@@ -132,7 +132,7 @@ export const adminListOrders = async (req: AuthRequest, res: Response) => {
                 package: { select: { title: true } }
             },
         });
-        res.json(orders);
+        res.json(orders.map(({ paymentSessionId: _session, ...order }) => order));
     } catch (error) {
         if (handleKnownError(error, res)) return;
         res.status(500).json({ message: 'Server error' });

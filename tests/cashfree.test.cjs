@@ -62,11 +62,54 @@ test('Cashfree helpers validate config, convert rupees/paise safely, normalize p
     assert.throws(() => cf.verifyCashfreeWebhookSignature(validSig, rawBody, undefined));
 
     const prevEnv = process.env.CASHFREE_ENV;
-    process.env.CASHFREE_ENV = 'INVALID_MODE';
+    const prevSecret = process.env.CASHFREE_SECRET_KEY;
+    const prevFrontend = process.env.FRONTEND_URL;
+    const prevReturn = process.env.CASHFREE_RETURN_URL;
     try {
+        process.env.CASHFREE_ENV = 'INVALID_MODE';
+        assert.equal(cf.getCashfreeConfig(), null);
+
+        // PRODUCTION selects CFEnvironment.PRODUCTION and enforces HTTPS return URLs
+        process.env.CASHFREE_ENV = 'PRODUCTION';
+        process.env.CASHFREE_SECRET_KEY = 'cfsk_ma_prod_example_placeholder';
+        process.env.FRONTEND_URL = 'https://rankerdesk.com';
+        delete process.env.CASHFREE_RETURN_URL;
+        const prodConfig = cf.getCashfreeConfig();
+        assert.ok(prodConfig);
+        assert.equal(prodConfig.env, CFEnvironment.PRODUCTION);
+        assert.equal(prodConfig.envName, 'PRODUCTION');
+        assert.equal(
+            cf.buildReturnUrl(id1),
+            `https://rankerdesk.com/payment/return?merchantOrderId=${id1}`
+        );
+
+        // Supports explicit CASHFREE_RETURN_URL with {order_id} template
+        process.env.CASHFREE_RETURN_URL = 'https://rankerdesk.com/payment/return?order_id={order_id}';
+        assert.equal(
+            cf.buildReturnUrl(id1),
+            'https://rankerdesk.com/payment/return?order_id={order_id}'
+        );
+
+        // Rejects non-HTTPS return URLs in PRODUCTION
+        process.env.CASHFREE_RETURN_URL = 'http://rankerdesk.com/payment/return';
+        assert.throws(() => cf.buildReturnUrl(id1));
+        delete process.env.CASHFREE_RETURN_URL;
+        process.env.FRONTEND_URL = 'http://localhost:3000';
+        assert.throws(() => cf.buildReturnUrl(id1));
+
+        // Rejects mismatched secret key prefixes across environments
+        process.env.FRONTEND_URL = 'https://rankerdesk.com';
+        process.env.CASHFREE_SECRET_KEY = 'cfsk_ma_test_example_placeholder';
+        assert.equal(cf.getCashfreeConfig(), null);
+        process.env.CASHFREE_ENV = 'SANDBOX';
+        process.env.CASHFREE_SECRET_KEY = 'cfsk_ma_prod_example_placeholder';
         assert.equal(cf.getCashfreeConfig(), null);
     } finally {
         process.env.CASHFREE_ENV = prevEnv;
+        process.env.CASHFREE_SECRET_KEY = prevSecret;
+        process.env.FRONTEND_URL = prevFrontend;
+        if (prevReturn === undefined) delete process.env.CASHFREE_RETURN_URL;
+        else process.env.CASHFREE_RETURN_URL = prevReturn;
     }
 
     const sanitized = cf.sanitizeCashfreePaymentDetails(
