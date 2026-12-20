@@ -1,3 +1,4 @@
+import { readAuthCookie } from '../utils/authCookie';
 import { thumbnails } from '../middleware/thumbnails';
 import { validateProduct } from '../middleware/validate';
 import express from 'express';
@@ -14,7 +15,7 @@ const packageUpload = upload.fields([
     { name: 'fileThumbnails' }
 ]);
 
-router.get('/', (req, res, next) => req.headers.authorization ? authenticate(req, res, next) : next(), listPackages); // Public listing
+router.get('/', (req, res, next) => (req.headers.authorization || readAuthCookie(req)) ? authenticate(req, res, next) : next(), listPackages); // Public listing
 router.get('/files/:fileId/stream', authenticate, streamPackageFile); // Stream file
 router.get('/:id', authenticate, getPackage); // Details + Access Check
 router.post('/', authenticate, requireAdmin, packageUpload, validateProduct, thumbnails, createPackage); // Admin Create

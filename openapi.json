@@ -11,6 +11,74 @@
         "scheme": "bearer",
         "bearerFormat": "JWT"
       }
+    },
+    "schemas": {
+      "Notification": {
+        "type": "object",
+        "required": [
+          "id",
+          "userId",
+          "title",
+          "message",
+          "type",
+          "category",
+          "isRead",
+          "referenceId",
+          "actionUrl",
+          "createdAt",
+          "readAt"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "userId": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string"
+          },
+          "category": {
+            "type": "string",
+            "enum": [
+              "GENERAL",
+              "ACCOUNT",
+              "SECURITY",
+              "MATERIAL",
+              "PACKAGE",
+              "PAYMENT",
+              "SALE"
+            ]
+          },
+          "isRead": {
+            "type": "boolean"
+          },
+          "referenceId": {
+            "type": "string",
+            "nullable": true
+          },
+          "actionUrl": {
+            "type": "string",
+            "nullable": true
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "readAt": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          }
+        }
+      }
     }
   },
   "paths": {
@@ -1339,7 +1407,7 @@
             "bearer": []
           }
         ],
-        "description": "",
+        "description": "Returns an array unless includeMeta=true. Total reflects filters. Unread count covers the entire authenticated inbox. Sort by createdAt, then id ascending.",
         "parameters": [
           {
             "name": "page",
@@ -1347,7 +1415,8 @@
             "schema": {
               "type": "integer",
               "minimum": 1,
-              "maximum": 999999
+              "maximum": 999999,
+              "default": 1
             }
           },
           {
@@ -1356,7 +1425,8 @@
             "schema": {
               "type": "integer",
               "minimum": 1,
-              "maximum": 100
+              "maximum": 100,
+              "default": 50
             }
           },
           {
@@ -1367,13 +1437,117 @@
               "enum": [
                 "asc",
                 "desc"
+              ],
+              "default": "desc"
+            }
+          },
+          {
+            "name": "includeMeta",
+            "in": "query",
+            "schema": {
+              "type": "boolean",
+              "default": false
+            }
+          },
+          {
+            "name": "unreadOnly",
+            "in": "query",
+            "schema": {
+              "type": "boolean",
+              "default": false
+            }
+          },
+          {
+            "name": "category",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "GENERAL",
+                "ACCOUNT",
+                "SECURITY",
+                "MATERIAL",
+                "PACKAGE",
+                "PAYMENT",
+                "SALE"
               ]
             }
           }
         ],
         "responses": {
           "200": {
-            "description": "JSON result"
+            "description": "Current user only",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Notification"
+                      }
+                    },
+                    {
+                      "type": "object",
+                      "required": [
+                        "notifications",
+                        "unreadCount",
+                        "pagination"
+                      ],
+                      "properties": {
+                        "notifications": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/Notification"
+                          }
+                        },
+                        "unreadCount": {
+                          "type": "integer",
+                          "minimum": 0
+                        },
+                        "pagination": {
+                          "type": "object",
+                          "required": [
+                            "page",
+                            "limit",
+                            "total",
+                            "totalPages",
+                            "hasMore"
+                          ],
+                          "properties": {
+                            "page": {
+                              "type": "integer",
+                              "minimum": 0
+                            },
+                            "limit": {
+                              "type": "integer",
+                              "minimum": 0
+                            },
+                            "total": {
+                              "type": "integer",
+                              "minimum": 0
+                            },
+                            "totalPages": {
+                              "type": "integer",
+                              "minimum": 0
+                            },
+                            "hasMore": {
+                              "type": "boolean"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid UUID or query parameter"
+          },
+          "401": {
+            "description": "Authentication required"
           },
           "default": {
             "description": "Error",
@@ -1407,7 +1581,228 @@
         "parameters": [],
         "responses": {
           "200": {
-            "description": "JSON result"
+            "description": "Current user only",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "message",
+                    "deletedCount"
+                  ],
+                  "properties": {
+                    "message": {
+                      "type": "string"
+                    },
+                    "deletedCount": {
+                      "type": "integer",
+                      "minimum": 0
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid UUID or query parameter"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/notifications/unread-count": {
+      "get": {
+        "operationId": "unreadCount",
+        "tags": [
+          "notification"
+        ],
+        "summary": "unread count",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "description": "",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Current user only",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "unreadCount"
+                  ],
+                  "properties": {
+                    "unreadCount": {
+                      "type": "integer",
+                      "minimum": 0
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid UUID or query parameter"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/notifications/read-all": {
+      "patch": {
+        "operationId": "readAll",
+        "tags": [
+          "notification"
+        ],
+        "summary": "read all",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "description": "",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Current user only",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "message",
+                    "updatedCount"
+                  ],
+                  "properties": {
+                    "message": {
+                      "type": "string"
+                    },
+                    "updatedCount": {
+                      "type": "integer",
+                      "minimum": 0
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid UUID or query parameter"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/notifications/{id}": {
+      "delete": {
+        "operationId": "deleteNotification",
+        "tags": [
+          "notification"
+        ],
+        "summary": "delete notification",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "description": "",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Current user only",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "message",
+                    "deletedCount"
+                  ],
+                  "properties": {
+                    "message": {
+                      "type": "string"
+                    },
+                    "deletedCount": {
+                      "type": "integer",
+                      "minimum": 0
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid UUID or query parameter"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "404": {
+            "description": "Notification not found in current inbox"
           },
           "default": {
             "description": "Error",
@@ -1446,13 +1841,43 @@
             "in": "path",
             "required": true,
             "schema": {
-              "type": "string"
+              "type": "string",
+              "format": "uuid"
             }
           }
         ],
         "responses": {
           "200": {
-            "description": "JSON result"
+            "description": "Current user only",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "message",
+                    "updatedCount"
+                  ],
+                  "properties": {
+                    "message": {
+                      "type": "string"
+                    },
+                    "updatedCount": {
+                      "type": "integer",
+                      "minimum": 0
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid UUID or query parameter"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "404": {
+            "description": "Notification not found in current inbox"
           },
           "default": {
             "description": "Error",
@@ -2120,7 +2545,7 @@
         "description": "Supply exactly one item ID. Direct orders are free only.",
         "parameters": [],
         "responses": {
-          "201": {
+          "200": {
             "description": "JSON result"
           },
           "default": {
@@ -2146,26 +2571,110 @@
               "schema": {
                 "type": "object",
                 "properties": {
+                  "merchantOrderId": {
+                    "type": "string"
+                  },
                   "materialId": {
                     "type": "string"
                   },
                   "packageId": {
                     "type": "string"
-                  },
-                  "razorpay_order_id": {
-                    "type": "string"
-                  },
-                  "razorpay_payment_id": {
-                    "type": "string"
-                  },
-                  "razorpay_signature": {
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/payment/status/{merchantOrderId}": {
+      "get": {
+        "operationId": "getPaymentStatus",
+        "tags": [
+          "payment"
+        ],
+        "summary": "get payment status",
+        "security": [
+          {
+            "bearer": []
+          }
+        ],
+        "description": "",
+        "parameters": [
+          {
+            "name": "merchantOrderId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "JSON result"
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/payment/reconcile": {
+      "post": {
+        "operationId": "reconcilePayment",
+        "tags": [
+          "payment"
+        ],
+        "summary": "reconcile payment",
+        "security": [],
+        "description": "",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "JSON result"
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "merchantOrderId": {
                     "type": "string"
                   }
                 },
                 "required": [
-                  "razorpay_order_id",
-                  "razorpay_payment_id",
-                  "razorpay_signature"
+                  "merchantOrderId"
                 ]
               }
             }
@@ -2224,6 +2733,47 @@
                 "required": [
                   "eventType"
                 ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/payment/webhook": {
+      "post": {
+        "operationId": "handleCashfreeWebhook",
+        "tags": [
+          "payment"
+        ],
+        "summary": "handle cashfree webhook",
+        "security": [],
+        "description": "Verifies Cashfree x-webhook-signature and x-webhook-timestamp against the raw JSON body using constant-time HMAC-SHA256 and PGVerifyWebhookSignature, then reconciles orders and full refunds via Cashfree APIs.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Webhook processed"
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "string"
+                    }
+                  }
+                }
               }
             }
           }

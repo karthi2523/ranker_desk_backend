@@ -4,7 +4,7 @@ import { handleKnownError } from '../middleware/errors';
 import { Response } from 'express';
 import prisma from '../utils/prisma';
 import { AuthRequest } from '../middleware/auth';
-import { createNotification } from './notificationController';
+import { notifyOrder } from '../services/notifications';
 
 export const createOrder = async (req: AuthRequest, res: Response) => {
     try {
@@ -56,23 +56,25 @@ export const createOrder = async (req: AuthRequest, res: Response) => {
         }
 
         if (itemPrice !== 0) return res.status(402).json({ message: 'Payment required' });
-        const order = await prisma.order.create({
-            data: {
-                userId,
-                materialId: materialId || undefined,
-                packageId: packageId || undefined,
-                amount: itemPrice,
-                status: 'COMPLETED',
-            },
+        const order = await prisma.$transaction(async tx => {
+            await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${userId} FOR UPDATE`;
+            const item = materialId ? { materialId } : { packageId };
+            const pending = await tx.order.findFirst({ where: { userId, ...item, status: 'PENDING' } });
+            if (pending) return null;
+            if (materialId) {
+                await tx.$queryRaw`SELECT id FROM "Material" WHERE id = ${materialId} FOR SHARE`;
+            } else {
+                await tx.$queryRaw`SELECT id FROM "Package" WHERE id = ${packageId} FOR SHARE`;
+            }
+            const available = materialId
+                ? await tx.material.findFirst({ where: { id: materialId, price: 0, isActive: true } })
+                : await tx.package.findFirst({ where: { id: packageId, price: 0, isActive: true, visibility: 'PUBLIC' } });
+            if (!available) return null;
+            const created = await tx.order.create({ data: { userId, ...item, amount: 0, status: 'COMPLETED' } });
+            await notifyOrder(tx, created);
+            return created;
         });
-
-        // Create Notification
-        await createNotification(
-            userId,
-            'Purchase Successful!',
-            `You have successfully purchased: ${itemTitle}. You can now access it in your vault.`,
-            'SUCCESS'
-        );
+        if (!order) return res.status(409).json({ message: 'Checkout or item changed. Refresh and retry.' });
 
         // Send Email Invoice
         const user = await prisma.user.findUnique({ where: { id: userId } });

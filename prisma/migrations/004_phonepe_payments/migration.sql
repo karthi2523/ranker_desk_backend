@@ -1,0 +1,13 @@
+BEGIN;
+ALTER TABLE "Order" ADD COLUMN "provider" TEXT NOT NULL DEFAULT 'FREE';
+ALTER TABLE "Order" ADD COLUMN "merchantOrderId" TEXT;
+ALTER TABLE "Order" ADD COLUMN "providerOrderId" TEXT;
+ALTER TABLE "Order" ADD COLUMN "currency" TEXT NOT NULL DEFAULT 'INR';
+ALTER TABLE "Order" ADD COLUMN "amountInPaise" INTEGER;
+ALTER TABLE "Order" ADD COLUMN "paymentMode" TEXT;
+ALTER TABLE "Order" ADD COLUMN "paymentDetails" JSONB;
+ALTER TABLE "Order" ADD COLUMN "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP;
+UPDATE "Order" SET "provider" = 'RAZORPAY' WHERE "providerPaymentId" IS NOT NULL;
+CREATE UNIQUE INDEX "Order_merchantOrderId_key" ON "Order"("merchantOrderId");
+CREATE UNIQUE INDEX "Order_providerOrderId_key" ON "Order"("providerOrderId");
+COMMIT;

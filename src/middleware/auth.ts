@@ -1,5 +1,6 @@
 import { Request, Response, NextFunction } from 'express';
 import { verifyToken, sessionHash, TokenPayload } from '../utils/jwt';
+import { clearAuthCookie, readAuthCookie } from '../utils/authCookie';
 import prisma from '../utils/prisma';
 
 
@@ -10,14 +11,18 @@ export interface AuthRequest extends Request {
 
 export const authenticate = async (req: AuthRequest, res: Response, next: NextFunction) => {
     const authHeader = req.headers.authorization;
-    if (!authHeader?.startsWith('Bearer ')) {
+    const bearerToken = authHeader?.startsWith('Bearer ') ? authHeader.split(' ')[1] : null;
+    const cookieToken = readAuthCookie(req);
+    const token = bearerToken || cookieToken;
+
+    if (!token) {
         return res.status(401).json({ message: 'Unauthorized: No token provided' });
     }
 
-    const token = authHeader.split(' ')[1];
     const payload = verifyToken(token);
 
     if (!payload) {
+        if (!bearerToken && cookieToken) clearAuthCookie(req, res);
         return res.status(401).json({ message: 'Unauthorized: Invalid or expired token' });
     }
 
@@ -28,6 +33,7 @@ export const authenticate = async (req: AuthRequest, res: Response, next: NextFu
     });
 
     if (!activeSession) {
+        if (!bearerToken && cookieToken) clearAuthCookie(req, res);
         return res.status(401).json({ message: 'Unauthorized: Session invalidated or expired' });
     }
 

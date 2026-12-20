@@ -1,10 +1,11 @@
+import { storedFile } from '../utils/storage';
 import { firstFileCover, withPackageCover } from '../utils/packageCover';
 import { listOptions, titleFilter } from '../utils/list';
 import { handleKnownError } from '../middleware/errors';
 import { Response } from 'express';
 import prisma from '../utils/prisma';
 import { AuthRequest } from '../middleware/auth';
-import { broadcastNotification } from './notificationController';
+import { notifyPublication } from '../services/notifications';
 import path from 'path';
 import fs from 'fs';
 
@@ -94,11 +95,7 @@ export const createPackage = async (req: AuthRequest, res: Response) => {
             });
         });
 
-        if (!visibility || visibility === 'PUBLIC') await broadcastNotification(
-            'New Complete Package!',
-            `Check out the new package: ${title} in the store!`,
-            'SUCCESS'
-        );
+        if (newPackage?.isActive && newPackage.visibility === 'PUBLIC') await notifyPublication('PACKAGE', newPackage.id);
 
         res.status(201).json(newPackage);
     } catch (error) {
@@ -248,6 +245,9 @@ export const updatePackage = async (req: AuthRequest, res: Response) => {
         });
 
         await removeRetiredFiles(retired);
+        if (existingPackage.visibility === 'DRAFT' && updatedPackage?.isActive && updatedPackage.visibility === 'PUBLIC') {
+            await notifyPublication('PACKAGE', updatedPackage.id);
+        }
         res.json(updatedPackage);
     } catch (error) {
         if (handleKnownError(error, res)) return;
@@ -303,11 +303,8 @@ export const streamPackageFile = async (req: AuthRequest, res: Response) => {
             return res.status(404).json({ message: 'File resource missing (empty path)' });
         }
 
-        const STORAGE_ROOT = process.env.STORAGE_ROOT || path.join(__dirname, '../../storage');
-        const relativePath = packageFile.filePath.replace(/^\/storage\//, '');
-        const filePath = path.join(STORAGE_ROOT, relativePath);
-
-        if (!fs.existsSync(filePath) || !fs.statSync(filePath).isFile()) {
+        const filePath = await storedFile('packages/files', packageFile.filePath);
+        if (!filePath) {
             return res.status(404).json({ message: 'File resource missing or invalid' });
         }
 

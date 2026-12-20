@@ -5,9 +5,10 @@ import bcrypt from 'bcryptjs';
 
 import prisma from '../utils/prisma';
 import { issueAccessToken, sessionHash, otpDigest, generateDeviceFingerprint } from '../utils/jwt';
+import { clearAuthCookie, setAuthCookie } from '../utils/authCookie';
 import { AuthRequest } from '../middleware/auth';
 import { sendOtpEmail, isEmailConfigured } from '../utils/email';
-import { createNotification } from './notificationController';
+import { notifyAccount } from '../services/notifications';
 import { randomInt } from 'crypto';
 
 export const register = async (req: Request, res: Response) => {
@@ -31,7 +32,7 @@ export const register = async (req: Request, res: Response) => {
         await sendChallenge(email, 'verify');
 
         // Create Notification
-        await createNotification(user.id, 'Verification Code Sent', 'Your email verification code has been sent to your inbox.', 'INFO');
+        await notifyAccount(user.id, 'Verification Code Sent', 'Your email verification code has been sent to your inbox.', 'INFO');
 
         res.status(201).json({ message: 'User registered successfully. Please verify your email.', userId: user.id });
     } catch (error) {
@@ -82,7 +83,7 @@ export const resendOtp = async (req: Request, res: Response) => {
         await sendChallenge(email, purpose);
 
         // Create Notification
-        await createNotification(user.id, 'New OTP Sent', 'A new verification code has been sent to your email.', 'INFO');
+        await notifyAccount(user.id, 'New OTP Sent', 'A new verification code has been sent to your email.', 'INFO');
 
         res.json({ message: 'New OTP sent to your email' });
     } catch (error) {
@@ -160,14 +161,16 @@ export const verifyLogin2fa = async (req: Request, res: Response) => {
 export const logout = async (req: AuthRequest, res: Response) => {
     try {
         const userId = req.user?.userId;
+        const exceptCurrent = req.body?.exceptCurrent === true;
         if (userId) {
             await prisma.session.updateMany({
                 where: { userId, isActive: true,
-                    ...(req.body?.exceptCurrent === true ? { tokenHash: { not: sessionHash(req.user!.sid) } } : {})
+                    ...(exceptCurrent ? { tokenHash: { not: sessionHash(req.user!.sid) } } : {})
                 },
                 data: { isActive: false },
             });
         }
+        if (!exceptCurrent) clearAuthCookie(req, res);
         res.json({ message: 'Logged out successfully' });
     } catch (error) {
         if (handleKnownError(error, res)) return;
@@ -280,7 +283,7 @@ export const requestPasswordChange = async (req: AuthRequest, res: Response) => 
 
         await sendChallenge(user.email, 'password');
 
-        await createNotification(user.id, 'Password Change OTP', 'A verification code for your password change has been sent to your email.', 'WARNING');
+        await notifyAccount(user.id, 'Password Change OTP', 'A verification code for your password change has been sent to your email.', 'WARNING');
 
         res.json({ message: 'Verification code sent to your email' });
     } catch (error) {
@@ -308,12 +311,19 @@ export const completePasswordChange = async (req: AuthRequest, res: Response) =>
             return res.status(400).json({ message: 'Invalid or expired OTP' });
         }
 
-        await consumeCode(otpRecord);
         const passwordHash = await bcrypt.hash(newPassword, 10);
-        await prisma.$transaction([
-            prisma.user.update({ where: { id: userId }, data: { passwordHash } }),
-            prisma.session.updateMany({ where: { userId }, data: { isActive: false } })
-        ]);
+        const changed = await prisma.$transaction(async tx => {
+            await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${userId} FOR UPDATE`;
+            const consumed = await tx.otp.deleteMany({ where: {
+                id: otpRecord.id, email: user.email, expiresAt: { gt: new Date() }
+            } });
+            if (!consumed.count) return false;
+            await tx.user.update({ where: { id: userId, passwordHash: user.passwordHash }, data: { passwordHash } });
+            await tx.session.updateMany({ where: { userId }, data: { isActive: false } });
+            return true;
+        });
+        if (!changed) return res.status(400).json({ message: 'Invalid or expired OTP' });
+        clearAuthCookie(req, res);
 
         res.json({ message: 'Password updated successfully' });
     } catch (error) {
@@ -372,13 +382,6 @@ export const updateUserRole = async (req: AuthRequest, res: Response) => {
     }
 };
 
-async function consumeCode(record: { id: string; email: string; code: string }) {
-    await prisma.$transaction(async tx => {
-        await tx.otp.delete({ where: { id: record.id } });
-        await tx.otp.deleteMany({ where: { email: record.email, code: { startsWith: record.code.split(':')[0] + ':' } } });
-    });
-}
-
 async function startSession(req: Request, res: Response, user: import('@prisma/client').User, challenge?: { id: string }) {
     const deviceFingerprint = req.body.deviceFingerprint || generateDeviceFingerprint();
     const { accessToken, tokenHash } = issueAccessToken(user);
@@ -412,6 +415,7 @@ async function startSession(req: Request, res: Response, user: import('@prisma/c
     });
     if (accepted === 'busy') return res.status(403).json({ activeSessionExists: true, message: 'Account is already logged in on another device.' });
     if (accepted !== 'ok') return res.status(401).json({ message: 'Please sign in again' });
+    setAuthCookie(req, res, accessToken);
     const { id, name, email, phone, role } = user;
     return res.json({ message: 'Login successful', accessToken, user: { id, name, email, phone, role } });
 }

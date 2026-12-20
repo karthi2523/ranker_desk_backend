@@ -75,6 +75,10 @@ export async function sendInvoiceEmail(
     amount: number,
     date: Date
 ) {
+    if (!isEmailConfigured()) {
+        console.warn('Invoice delivery unavailable');
+        return;
+    }
     const { transporter, sender } = mailClient();
 
     const formattedDate = new Intl.DateTimeFormat('en-IN', {

@@ -21,7 +21,10 @@ Keep existing .env values. For a new installation create a private .env with the
 | HOST and PORT | Defaults are 127.0.0.1 and 4000 |
 | SMTP_USER and SMTP_PASSWORD | Gmail address and Google App Password. Legacy EMAIL_USER and EMAIL_PASS are supported. |
 | SMTP_HOST, SMTP_PORT, SMTP_SECURE | For smtp.gmail.com use 587 with false (required STARTTLS) or 465 with true (implicit TLS). Restart after editing .env. |
-| RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET | Matching Razorpay credentials. Start with test credentials |
+| CASHFREE_APP_ID and CASHFREE_SECRET_KEY | Matching Cashfree Payment Gateway credentials (use sandbox credentials while testing) |
+| CASHFREE_ENV and CASHFREE_API_VERSION | Defaults to SANDBOX and SDK API version 2026-01-01. Set PRODUCTION only for live traffic |
+| FRONTEND_URL | Frontend origin used for Cashfree return URL and CORS allowlist (default http://localhost:3000) |
+| CASHFREE_NOTIFY_URL and CASHFREE_RETURN_URL | Optional HTTPS URLs for webhooks and redirects; omit notify URL during local sandbox testing |
 | CORS_ORIGINS | Comma-separated exact origins including protocol and port. Set explicitly in production |
 | STORAGE_ROOT | Optional absolute private persistent directory. Defaults to storage in the backend |
 | TRUSTED_PROXIES | Optional comma-separated proxy addresses or CIDRs. Only trust proxies that sanitize forwarded headers |
@@ -50,13 +53,36 @@ Open http://localhost:3000. The Next route handler proxies /api to Express. Thum
 
 Register and verify an email address to sign in as USER. For the first ADMIN, configure email first, then provide ADMIN_EMAIL and ADMIN_PASSWORD as temporary process variables using a secret manager. Use a new email and a unique password of 14 or more characters up to 72 bytes. Run npx.cmd prisma db seed once and clear those variables. The seed creates an account and refuses to overwrite an existing one. Admin login additionally requires an email code. After an email delivery failure, request a new verification code once delivery is restored.
 
-Login returns a 15-minute bearer token. Existing legacy tokens and OTPs require a fresh login or code after this upgrade. One device may be active at a time. The frontend handles an activeSessionExists conflict by requesting confirmation before forceLogin. Logout accepts exceptCurrent for the Devices page. A successful password change invalidates sessions.
+Login sets a 15-minute HttpOnly, SameSite=Lax cookie and retains the bearer token response for compatibility. Production requires HTTPS. Cookie-authenticated writes require an allowed Origin header. Existing legacy tokens and OTPs require a fresh login or code after this upgrade. One device may be active at a time. The frontend handles an activeSessionExists conflict by requesting confirmation before forceLogin. Logout accepts exceptCurrent for the Devices page. A successful password change invalidates sessions.
 
-POST /api/orders accepts free items only. Paid checkout uses /api/payment/create-order and /api/payment/verify. Both accept exactly one of materialId and packageId. Entitlement requires matching provider records and a captured INR payment. Verify real provider delivery and reconciliation before enabling paid traffic. There is no background webhook recovery for abandoned payment callbacks.
+POST /api/orders accepts free items only. Paid checkout uses Cashfree Payment Gateway via the official `cashfree-pg` SDK (configured in `SANDBOX` mode by default).
+
+- `POST /api/payment/create-order` (authenticated) accepts only `materialId` or `packageId`, calculates the authoritative INR price from the database under a per-buyer row lock, creates a Cashfree order with `x-idempotency-key`, and returns `{ merchantOrderId, paymentSessionId, cfOrderId, currency, amount, amountInPaise, environment }`. A pending checkout blocks another charge (`409` with `status: PENDING` and existing `merchantOrderId`).
+- `POST /api/payment/verify` (authenticated) verifies status server-to-server against Cashfree (`PGFetchOrder` + `PGOrderFetchPayments`) checking order ID, `cf_order_id`, `INR` currency, exact paise amount, and a single `SUCCESS` transaction before granting access atomically and idempotently.
+- `GET /api/payment/status/:merchantOrderId` (authenticated) performs the same ownership-scoped status check via GET.
+- `POST /api/payment/reconcile` (public, high-entropy `RD_<32 hex>` only) reconciles server-to-server and returns only `{ status }` with no order or user details exposed.
+- `POST /api/payment/webhook` validates `x-webhook-signature` and `x-webhook-timestamp` against the **raw JSON body** using constant-time HMAC-SHA256 + `PGVerifyWebhookSignature`, then reconciles payments and full refunds (`REFUND_STATUS_WEBHOOK`) authoritatively via Cashfree APIs.
+
+Handles `COMPLETED`, `PENDING`, `FAILED`, `CANCELLED`, `EXPIRED`, and `REFUNDED` states. Historical `PHONEPE` orders remain untouched and preserve existing course/PDF access; status/verify checks on legacy orders return their stored DB state without calling Cashfree.
+
+### Frontend compatibility note
+Existing checkout pages that previously expected a `redirectUrl` should load Cashfree JS SDK v3 (`https://sdk.cashfree.com/js/v3/cashfree.js`) and call `Cashfree({ mode: "sandbox" }).checkout({ paymentSessionId, redirectTarget: "_modal" })` (or `"_self"`), then verify with `POST /api/payment/verify` or `GET /api/payment/status/:merchantOrderId`.
+
+### Render deployment
+- **Build command:** `npm ci && npx prisma generate && npm run build`
+- **Start command:** `npx prisma migrate deploy && npm start`
+- When `RENDER` is set, the server binds to `0.0.0.0` automatically and enables `trust proxy` (`1`) unless `HOST`/`TRUSTED_PROXIES` are explicitly provided.
+- Set `DATABASE_URL`, `JWT_SECRET`, `FRONTEND_URL`, `CORS_ORIGIN`, `SMTP_*`, `CASHFREE_ENV`, `CASHFREE_APP_ID`, `CASHFREE_SECRET_KEY`, and `CASHFREE_NOTIFY_URL=https://<your-render-service>/api/payment/webhook` in Render environment settings (copy template from `.env.example`).
 
 ## API and verification
 
-[OpenAPI inventory](openapi.json) covers the root and all seven route groups. Regenerate with npm.cmd run docs. Catalog searches use q. Catalog, users, orders and notification lists accept page, limit (1 to 100) and sort (asc or desc). Responses remain arrays. Without pagination the dashboard receives full lists and notifications default to the newest 50.
+[OpenAPI inventory](openapi.json) covers the root and all seven route groups. Regenerate with npm.cmd run docs. Catalog searches use q. Catalog, users, orders and notification lists accept page, limit (1 to 100) and sort (asc or desc). List responses remain arrays by default.
+
+### Notification polling
+
+Authenticated clients can poll GET /api/notifications?includeMeta=true for notifications, unreadCount and pagination. The unread count spans the whole inbox. Pagination totals reflect category and unreadOnly filters. Pages start at 1 with 50 rows by default, newest first with ties sorted by ID. GET /api/notifications/unread-count returns only the badge count. PATCH /api/notifications/{id}/read and PATCH /api/notifications/read-all return updatedCount. DELETE /api/notifications/{id} and DELETE /api/notifications return deletedCount. All operations are scoped to the signed-in account.
+
+Migration 005 keeps existing notifications in GENERAL with null event keys and unknown read timestamps. Payment transitions and buyer notifications commit together. Paid sales also notify verified admins. Public catalog announcements are best effort in batches of 200 verified users. Repeat security alerts of the same kind are suppressed until five minutes of inactivity. Run npm.cmd test with TEST_DATABASE_URL pointing at an isolated local PostgreSQL database ending in _test with the current schema for HTTP coverage.
 
 ```powershell
 npm.cmd run lint

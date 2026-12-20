@@ -12,6 +12,8 @@
     "lint": "tsc --noEmit --noUnusedLocals --noUnusedParameters",
     "typecheck": "tsc --noEmit",
     "docs": "node scripts/openapi.cjs",
+    "reset-test-purchase": "node scripts/reset-test-purchase.cjs",
+    "reset-orders-and-payments": "node scripts/reset-orders-and-payments.cjs",
     "start": "node dist/index.js",
     "pm2": "pm2 start dist/index.js --name material-backend",
     "dev": "cross-env NODE_ENV=development TS_NODE_TRANSPILE_ONLY=true nodemon src/index.ts"
@@ -22,9 +24,10 @@
   "type": "commonjs",
   "dependencies": {
     "@napi-rs/canvas": "^1.2.1",
-    "@prisma/adapter-pg": "^7.4.0",
-    "@prisma/client": "^7.4.0",
+    "@prisma/adapter-pg": "^7.10.1",
+    "@prisma/client": "^7.10.1",
     "bcryptjs": "^3.0.3",
+    "cashfree-pg": "^6.0.6",
     "cors": "^2.8.6",
     "dotenv": "^17.3.1",
     "express": "^5.2.1",
@@ -33,12 +36,11 @@
     "jsonwebtoken": "^9.0.3",
     "morgan": "^1.10.1",
     "multer": "^2.0.2",
-    "nodemailer": "^8.0.1",
+    "nodemailer": "^10.6.8",
     "pdf-lib": "^1.17.1",
     "pdfjs-dist": "^6.5.438",
     "pg": "^8.18.0",
     "range-parser": "^1.2.1",
-    "razorpay": "^2.9.6",
     "uuid": "^13.0.0"
   },
   "devDependencies": {
@@ -60,5 +62,8 @@
     "prisma": "^7.4.0",
     "ts-node": "^10.9.2",
     "typescript": "^5.9.3"
+  },
+  "overrides": {
+    "effect": "3.22.6"
   }
 }

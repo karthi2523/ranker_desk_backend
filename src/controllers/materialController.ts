@@ -4,11 +4,10 @@ import { handleKnownError } from '../middleware/errors';
 import { Request, Response } from 'express';
 import prisma from '../utils/prisma';
 import fs from 'fs';
-import path from 'path';
+import { storedFile } from '../utils/storage';
 import { AuthRequest } from '../middleware/auth';
-import { broadcastNotification } from './notificationController';
+import { notifyPublication } from '../services/notifications';
 
-const STORAGE_ROOT = process.env.STORAGE_ROOT || path.join(__dirname, '../../storage');
 
 export const listMaterials = async (req: Request, res: Response) => {
     try {
@@ -57,7 +56,7 @@ export const getMaterial = async (req: AuthRequest, res: Response) => {
 
         if (!material.isActive && !hasAccess) return res.status(404).json({ message: 'Material not found' });
         // Check if file physically exists
-        const fileExists = fs.existsSync(path.join(STORAGE_ROOT, material.filePath));
+        const fileExists = Boolean(await storedFile('secure', material.filePath));
 
         res.json({
             ...material,
@@ -100,9 +99,9 @@ export const streamMaterial = async (req: AuthRequest, res: Response) => {
         }
 
         // 3. Load the PDF file
-        const filePath = path.join(STORAGE_ROOT, material.filePath);
+        const filePath = await storedFile('secure', material.filePath);
 
-        if (!fs.existsSync(filePath)) {
+        if (!filePath) {
             return res.status(404).json({ message: 'File resource missing' });
         }
 
@@ -223,11 +222,7 @@ export const createMaterial = async (req: AuthRequest, res: Response) => {
         });
 
         // Broadcast Notification
-        await broadcastNotification(
-            'New Study Material!',
-            `Breaking: ${title} is now available in the store. Secure your future now!`,
-            'SUCCESS'
-        );
+        if (material.isActive) await notifyPublication('MATERIAL', material.id);
 
         res.status(201).json(material);
     } catch (error) {
@@ -245,9 +240,9 @@ export const getDemo = async (req: Request, res: Response) => {
             return res.status(404).json({ message: 'Demo not available' });
         }
 
-        const filePath = path.join(STORAGE_ROOT, material.demoPath);
+        const filePath = await storedFile('public', material.demoPath);
 
-        if (!fs.existsSync(filePath)) {
+        if (!filePath) {
             return res.status(404).json({ message: 'Demo file missing' });
         }
 

@@ -1,5 +1,5 @@
 generator client {
-  provider        = "prisma-client-js"
+  provider = "prisma-client-js"
 }
 
 datasource db {
@@ -7,32 +7,41 @@ datasource db {
 }
 
 model User {
-  id            String    @id @default(uuid())
-  email         String    @unique
-  passwordHash  String
-  name          String?
-  phone         String?
-  role          String    @default("USER") // USER, ADMIN
-  isVerified    Boolean   @default(false)
-  createdAt     DateTime  @default(now())
-  updatedAt     DateTime  @updatedAt
-  
-  sessions      Session[]
-  orders        Order[]
-  notifications Notification[]
+  id           String   @id @default(uuid())
+  email        String   @unique
+  passwordHash String
+  name         String?
+  phone        String?
+  role         String   @default("USER") // USER, ADMIN
+  isVerified   Boolean  @default(false)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  sessions       Session[]
+  orders         Order[]
+  notifications  Notification[]
   securityEvents SecurityEvent[]
 }
 
 model Notification {
-  id        String   @id @default(uuid())
-  userId    String
-  title     String
-  message   String
-  type      String   @default("INFO") // INFO, SUCCESS, WARNING, ALERT
-  isRead    Boolean  @default(false)
-  createdAt DateTime @default(now())
+  id          String    @id @default(uuid())
+  userId      String
+  title       String
+  message     String
+  type        String    @default("INFO") // INFO, SUCCESS, WARNING, ALERT
+  category    String    @default("GENERAL")
+  eventKey    String?
+  referenceId String?
+  actionUrl   String?
+  readAt      DateTime?
+  isRead      Boolean   @default(false)
+  createdAt   DateTime  @default(now())
 
-  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, eventKey])
+  @@index([userId, isRead, createdAt])
+  @@index([userId, category, createdAt])
   @@index([userId, createdAt])
 }
 
@@ -42,6 +51,7 @@ model Otp {
   code      String
   expiresAt DateTime
   createdAt DateTime @default(now())
+
   @@index([email, createdAt])
 }
 
@@ -55,7 +65,8 @@ model Session {
   expiresAt         DateTime
   createdAt         DateTime @default(now())
 
-  user              User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
   @@index([userId, isActive, expiresAt])
 }
 
@@ -65,13 +76,13 @@ model Material {
   title       String
   description String?
   price       Float
-  filePath    String   // Path to secure file
-  demoPath    String?  // Path to public demo file
+  filePath    String // Path to secure file
+  demoPath    String? // Path to public demo file
   isActive    Boolean  @default(true)
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 
-  orders          Order[]
+  orders Order[]
 }
 
 model Package {
@@ -87,34 +98,45 @@ model Package {
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
 
-  orders           Order[]
-  packageFiles     PackageFile[]     // Direct files
+  orders       Order[]
+  packageFiles PackageFile[] // Direct files
 }
 
 model Order {
-  id         String   @id @default(uuid())
-  userId     String
-  materialId String?  // Made optional because an order can be for a package instead
-  packageId  String?  // New field for package orders
-  providerPaymentId String? @unique
-  amount     Float
-  status     String   @default("COMPLETED") // PENDING, COMPLETED, FAILED
-  createdAt  DateTime @default(now())
+  id                String   @id @default(uuid())
+  userId            String
+  materialId        String? // Made optional because an order can be for a package instead
+  packageId         String? // New field for package orders
+  provider          String   @default("FREE") // FREE, CASHFREE, PHONEPE, RAZORPAY
+  merchantOrderId   String?  @unique
+  providerOrderId   String?  @unique
+  providerPaymentId String?  @unique
+  paymentSessionId  String?
+  currency          String   @default("INR")
+  amount            Float
+  amountInPaise     Int?
+  paymentMode       String?
+  paymentDetails    Json?
+  status            String   @default("COMPLETED") // PENDING, COMPLETED, FAILED, CANCELLED, EXPIRED, REFUNDED
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @default(now()) @updatedAt
 
-  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  material   Material? @relation(fields: [materialId], references: [id])
-  package    Package?  @relation(fields: [packageId], references: [id])
+  user     User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  material Material? @relation(fields: [materialId], references: [id])
+  package  Package?  @relation(fields: [packageId], references: [id])
+
   @@index([userId, createdAt])
+  @@index([provider, status])
 }
 
 model SecurityEvent {
   id        String   @id @default(uuid())
   userId    String
-  eventType String   // e.g., "DEV_TOOLS_DETECTED", "CLIPBOARD_COPY_ATTEMPT"
-  metadata  Json?    // Store IP, browser info, etc.
+  eventType String // e.g., "DEV_TOOLS_DETECTED", "CLIPBOARD_COPY_ATTEMPT"
+  metadata  Json? // Store IP, browser info, etc.
   createdAt DateTime @default(now())
 
-  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 }
 
 model PackageFile {
@@ -130,6 +152,7 @@ model PackageFile {
   sortOrder        Int      @default(0)
   createdAt        DateTime @default(now())
 
-  package          Package  @relation(fields: [packageId], references: [id], onDelete: Cascade)
+  package Package @relation(fields: [packageId], references: [id], onDelete: Cascade)
+
   @@index([packageId, sortOrder])
 }

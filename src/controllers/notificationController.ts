@@ -1,85 +1,78 @@
-import { listOptions } from '../utils/list';
-import { handleKnownError } from '../middleware/errors';
-import { Response } from 'express';
+import type { Response } from 'express';
+import type { AuthRequest } from '../middleware/auth';
+import { categories } from '../services/notifications';
 import prisma from '../utils/prisma';
-import { AuthRequest } from '../middleware/auth';
+import { listOptions } from '../utils/list';
 
-export const listNotifications = async (req: AuthRequest, res: Response) => {
-    try {
+const allowed = new Set(['page', 'limit', 'sort', 'category', 'includeMeta', 'unreadOnly']);
+const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
+
+function owned(handler: (req: AuthRequest, res: Response, userId: string, id: string) => Promise<unknown>, list = false) {
+    return async (req: AuthRequest, res: Response) => {
         const userId = req.user?.userId;
         if (!userId) return res.status(401).json({ message: 'Unauthorized' });
+        const id = req.params.id;
+        if (id !== undefined && (typeof id !== 'string' || !uuid.test(id))) {
+            return res.status(400).json({ message: 'Invalid notification ID' });
+        }
+        if (Object.keys(req.query).some(key => !list || !allowed.has(key))) {
+            return res.status(400).json({ message: 'Invalid notification query' });
+        }
+        res.set('Cache-Control', 'private, no-store');
+        return handler(req, res, userId, id?.toLowerCase());
+    };
+}
 
-        const notifications = await prisma.notification.findMany({
-            ...listOptions(req, 50),
-            where: { userId },
-        });
-
-        res.json(notifications);
-    } catch (error) {
-        if (handleKnownError(error, res)) return;
-        res.status(500).json({ message: 'Server error' });
+export const listNotifications = owned(async (req, res, userId) => {
+    // Page, limit and sort are validated by the shared API middleware.
+    const { category, unreadOnly, includeMeta } = req.query;
+    if ([unreadOnly, includeMeta].some(v => v !== undefined && v !== 'true' && v !== 'false') ||
+        (category !== undefined && !categories.some(value => value === category))) {
+        return res.status(400).json({ message: 'Invalid notification filter' });
     }
-};
+    const page = Number(req.query.page || 1);
+    const limit = Number(req.query.limit || 50);
+    const where = { userId, ...(typeof category === 'string' && { category }), ...(unreadOnly === 'true' && { isRead: false }) };
+    const query = prisma.notification.findMany({
+        where, omit: { eventKey: true }, orderBy: listOptions(req).orderBy, take: limit, skip: (page - 1) * limit
+    });
+    if (includeMeta !== 'true') return res.json(await query);
+    const [notifications, total, unreadCount] = await prisma.$transaction([
+        query, prisma.notification.count({ where }), prisma.notification.count({ where: { userId, isRead: false } })
+    ], { isolationLevel: 'RepeatableRead' });
+    res.json({ notifications, unreadCount, pagination: {
+        page, limit, total, totalPages: Math.ceil(total / limit), hasMore: page * limit < total
+    } });
+}, true);
 
-export const markAsRead = async (req: AuthRequest, res: Response) => {
-    try {
-        const { id } = req.params;
-        const userId = req.user?.userId;
+export const unreadCount = owned(async (_req, res, userId) => {
+    res.json({ unreadCount: await prisma.notification.count({ where: { userId, isRead: false } }) });
+});
 
-        await prisma.notification.updateMany({
-            where: { id: id as string, userId },
-            data: { isRead: true }
-        });
+const notFound = (res: Response) => res.status(404).json({ message: 'Notification not found' });
 
-        res.json({ message: 'Notification marked as read' });
-    } catch (error) {
-        if (handleKnownError(error, res)) return;
-        res.status(500).json({ message: 'Server error' });
-    }
-};
+export const markAsRead = owned(async (_req, res, userId, id) => {
+    const { count } = await prisma.notification.updateMany({
+        where: { userId, id, isRead: false }, data: { isRead: true, readAt: new Date() }
+    });
+    if (!count && !await prisma.notification.count({ where: { userId, id } })) return notFound(res);
+    res.json({ message: 'Notification marked as read', updatedCount: count });
+});
 
-export const clearNotifications = async (req: AuthRequest, res: Response) => {
-    try {
-        const userId = req.user?.userId;
-        if (!userId) return res.status(401).json({ message: 'Unauthorized' });
+export const readAll = owned(async (_req, res, userId) => {
+    const { count } = await prisma.notification.updateMany({
+        where: { userId, isRead: false }, data: { isRead: true, readAt: new Date() }
+    });
+    res.json({ message: 'Notifications marked as read', updatedCount: count });
+});
 
-        await prisma.notification.deleteMany({
-            where: { userId }
-        });
+export const deleteNotification = owned(async (_req, res, userId, id) => {
+    const { count } = await prisma.notification.deleteMany({ where: { userId, id } });
+    if (!count) return notFound(res);
+    res.json({ message: 'Notification deleted', deletedCount: count });
+});
 
-        res.json({ message: 'Notifications cleared' });
-    } catch (error) {
-        if (handleKnownError(error, res)) return;
-        res.status(500).json({ message: 'Server error' });
-    }
-};
-
-// Helper function to create notifications (internal use)
-export const createNotification = async (userId: string, title: string, message: string, type: string = 'INFO') => {
-    try {
-        return await prisma.notification.create({
-            data: { userId, title, message, type }
-        });
-    } catch (error) {
-        console.error('Notification delivery failed');
-    }
-};
-
-// Broadcast notification to all users (e.g., for new uploads)
-export const broadcastNotification = async (title: string, message: string, type: string = 'INFO') => {
-    try {
-        const users = await prisma.user.findMany({ select: { id: true } });
-        const notifications = users.map(user => ({
-            userId: user.id,
-            title,
-            message,
-            type
-        }));
-
-        await prisma.notification.createMany({
-            data: notifications
-        });
-    } catch (error) {
-        console.error('Notification delivery failed');
-    }
-};
+export const clearNotifications = owned(async (_req, res, userId) => {
+    const { count } = await prisma.notification.deleteMany({ where: { userId } });
+    res.json({ message: 'Notifications cleared', deletedCount: count });
+});
