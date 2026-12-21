@@ -4,10 +4,10 @@ const { isEmailConfigured, sendOtpEmail, sendInvoiceEmail } = require('../dist/u
 
 test.beforeEach(() => {
   process.env.RESEND_API_KEY = 'test-only'
-  process.env.RESEND_FROM_EMAIL = 'alerts@example.org'
+  process.env.RESEND_FROM_EMAIL = 'noreply@rankerdesk.com'
 })
 
-test('OTP uses authenticated Resend HTTPS and preserves both templates', async t => {
+test('OTP uses authenticated Resend HTTPS and Ranker Desk branding', async t => {
   const post = t.mock.method(globalThis, 'fetch', async () => Response.json({ id: 'accepted' }))
   assert.ok(isEmailConfigured())
   await sendOtpEmail('student@example.org', '012345')
@@ -18,17 +18,20 @@ test('OTP uses authenticated Resend HTTPS and preserves both templates', async t
   assert.equal(options.redirect, 'error')
   const message = JSON.parse(options.body)
   assert.deepEqual(message.to, ['student@example.org'])
-  assert.match(message.from, /<alerts@example.org>/)
+  assert.equal(message.from, '"Ranker Desk" <noreply@rankerdesk.com>')
+  assert.match(message.subject, /Ranker Desk/)
   assert.match(message.html, /012345/)
+  assert.match(message.html, /Ranker Desk/)
   assert.match(message.text, /012345/)
-  assert.equal(message.reply_to, 'alerts@example.org')
+  assert.equal(message.reply_to, 'noreply@rankerdesk.com')
+  assert.equal(/all\s*gov(ernment)?\s*alerts/i.test(JSON.stringify(message)), false)
 })
 
 test('missing key and invalid sender fail before contacting Resend', async t => {
   const post = t.mock.method(globalThis, 'fetch', async () => Response.json({}))
   process.env.RESEND_FROM_EMAIL = 'invalid'
   assert.equal(isEmailConfigured(), false)
-  process.env.RESEND_FROM_EMAIL = 'alerts@example.org'
+  process.env.RESEND_FROM_EMAIL = 'noreply@rankerdesk.com'
   process.env.RESEND_API_KEY = ''
   assert.equal(isEmailConfigured(), false)
   await assert.rejects(sendOtpEmail('student@example.org','123456'), /Email delivery failed/)
@@ -46,12 +49,17 @@ test('OTP rejects provider errors, missing IDs and timeouts without leaking deta
   }
 })
 
-test('invoice is keyed by order and delivery failure does not interrupt purchase', async t => {
+test('invoice is keyed by order, uses Ranker Desk branding, and delivery failure does not interrupt purchase', async t => {
   const post = t.mock.method(globalThis, 'fetch', async () => Response.json({}, { status: 429 }))
   const log = t.mock.method(console, 'error', () => {})
   await sendInvoiceEmail('student@example.org', 'Student', 'order-99', 'Workbook', 50, new Date())
   const [, options] = post.mock.calls[0].arguments
   assert.equal(options.headers['Idempotency-Key'], 'invoice/order-99')
-  assert.match(JSON.parse(options.body).subject, /Workbook/)
+  const message = JSON.parse(options.body)
+  assert.equal(message.from, '"Ranker Desk" <noreply@rankerdesk.com>')
+  assert.match(message.subject, /Workbook/)
+  assert.match(message.subject, /Ranker Desk/)
+  assert.match(message.html, /https:\/\/rankerdesk\.com\/dashboard\/materials/)
+  assert.equal(/all\s*gov(ernment)?\s*alerts/i.test(JSON.stringify(message)), false)
   assert.equal(log.mock.callCount(), 1)
 })
