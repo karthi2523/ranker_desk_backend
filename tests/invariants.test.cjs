@@ -274,9 +274,9 @@ test('free order rejected if price changed before insert', async t => {
   assert.equal(res.code, 409)
 })
 
-test('missing SMTP configuration is handled for post-purchase invoices', async () => {
-  process.env.SMTP_USER = ''
-  process.env.SMTP_PASSWORD = ''
+test('missing Resend configuration is handled for post-purchase invoices', async () => {
+  process.env.RESEND_FROM_EMAIL = ''
+  process.env.RESEND_API_KEY = ''
   const mail = require('../dist/utils/email')
   await assert.doesNotReject(mail.sendInvoiceEmail('user@example.org', 'Test', 'o', 'Book', 0, new Date()))
 })

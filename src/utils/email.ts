@@ -1,42 +1,57 @@
-import nodemailer from 'nodemailer';
 import 'dotenv/config';
 
-function smtpConfig() {
-    const host = (process.env.SMTP_HOST || 'smtp.gmail.com').trim().toLowerCase();
-    const port = Number(process.env.SMTP_PORT || 465);
-    const flag = process.env.SMTP_SECURE?.trim().toLowerCase() || String(port === 465);
-    const secure = flag === 'true';
-    const user = (process.env.SMTP_USER ?? process.env.EMAIL_USER)?.trim();
-    const password = process.env.SMTP_PASSWORD ?? process.env.EMAIL_PASS;
-    const pass = host === 'smtp.gmail.com' ? password?.replace(/\s/g, '') : password;
-    if (!user || !pass || !Number.isInteger(port) || port < 1 || port > 65535 ||
-        !['true', 'false'].includes(flag) || (port === 587 && secure) || (port === 465 && !secure)) {
-        return null;
-    }
-    return {
-        host, port, secure, requireTLS: !secure, auth: { user, pass },
-        connectionTimeout: 5000, greetingTimeout: 5000, socketTimeout: 10000
-    };
+function config() {
+    const apiKey = process.env.RESEND_API_KEY?.trim();
+    const sender = process.env.RESEND_FROM_EMAIL?.trim();
+    if (!apiKey || !sender || !/^[^\s<>,;@]+@[^\s<>,;@]+\.[^\s<>,;@]+$/.test(sender)) return null;
+    return { apiKey, sender };
 }
 
-export const isEmailConfigured = () => smtpConfig() !== null;
+export const isEmailConfigured = () => config() !== null;
 
-function mailClient() {
-    const config = smtpConfig();
-    if (!config) throw new Error('Email delivery failed');
-    return { transporter: nodemailer.createTransport(config), sender: config.auth.user };
+function mailConfig() {
+    const settings = config();
+    if (!settings) throw new Error('Email delivery failed');
+    return settings;
+}
+
+interface Message {
+    from: string;
+    to: string[];
+    subject: string;
+    html: string;
+    text?: string;
+    reply_to?: string;
+}
+
+async function deliver(message: Message, idempotencyKey?: string) {
+    const { apiKey } = mailConfig();
+    const response = await fetch('https://api.resend.com/emails', {
+        method: 'POST',
+        headers: {
+            Authorization: 'Bearer ' + apiKey,
+            'Content-Type': 'application/json',
+            ...(idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : {}),
+        },
+        body: JSON.stringify(message),
+        redirect: 'error',
+        signal: AbortSignal.timeout(10000),
+    });
+    if (!response.ok) throw new Error('Email delivery failed');
+    const result = await response.json() as { id?: string };
+    if (!result?.id) throw new Error('Email delivery failed');
 }
 
 /**
  * Sends a verification OTP to the user's email.
  */
 export async function sendOtpEmail(email: string, otp: string) {
-    const { transporter, sender } = mailClient();
+    const { sender } = mailConfig();
 
     const mailOptions = {
         from: `"All Gov Alerts" <${sender}>`,
-        to: email,
-        replyTo: sender,
+        to: [email],
+        reply_to: sender,
         subject: 'Verify your account - All Gov Alerts',
         text: `Your verification code is: ${otp}. This code will expire in 10 minutes.`,
         html: `
@@ -55,9 +70,8 @@ export async function sendOtpEmail(email: string, otp: string) {
     };
 
     try {
-        const result = await transporter.sendMail(mailOptions);
-        if (!result.accepted.length) throw new Error('Email delivery failed');
-    } catch (error) {
+        await deliver(mailOptions);
+    } catch {
         throw new Error('Email delivery failed');
     }
 }
@@ -79,7 +93,7 @@ export async function sendInvoiceEmail(
         console.warn('Invoice delivery unavailable');
         return;
     }
-    const { transporter, sender } = mailClient();
+    const { sender } = mailConfig();
 
     const formattedDate = new Intl.DateTimeFormat('en-IN', {
         dateStyle: 'long',
@@ -88,7 +102,7 @@ export async function sendInvoiceEmail(
 
     const mailOptions = {
         from: `"All Gov Alerts Payments" <${sender}>`,
-        to: email,
+        to: [email],
         subject: `Invoice for ${itemTitle} - All Gov Alerts`,
         html: `
             <div style="font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; max-width: 600px; margin: 0 auto; background-color: #ffffff; border-radius: 16px; overflow: hidden; box-shadow: 0 10px 25px rgba(0,0,0,0.1); border: 1px solid #e2e8f0;">
@@ -143,8 +157,8 @@ export async function sendInvoiceEmail(
     };
 
     try {
-        await transporter.sendMail(mailOptions);
-    } catch (error) {
+        await deliver(mailOptions, "invoice/" + orderId);
+    } catch {
         console.error('Invoice delivery failed');
     }
 }

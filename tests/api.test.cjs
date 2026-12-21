@@ -14,7 +14,7 @@ test('HTTP contracts with isolated PostgreSQL', { skip: !process.env.TEST_DATABA
   assert.ok(['127.0.0.1','localhost'].includes(target.hostname) &&
     (target.pathname.endsWith('_test') || (target.port==='55439' && target.username==='qa')))
   Object.assign(process.env, {
-    SMTP_HOST: 'smtp.gmail.com', SMTP_PORT: '587', SMTP_SECURE: 'false', SMTP_USER: 'test@example.org', SMTP_PASSWORD: random(), DATABASE_URL: target.href, JWT_SECRET: random(),
+    RESEND_API_KEY: random(), RESEND_FROM_EMAIL: 'test@example.org', DATABASE_URL: target.href, JWT_SECRET: random(),
     CASHFREE_ENV: 'SANDBOX', CASHFREE_APP_ID: 'cf_test_app', CASHFREE_SECRET_KEY: random(),
     FRONTEND_URL: 'http://127.0.0.1:3199',
     STORAGE_ROOT: fs.mkdtempSync(require('node:path').join(require('node:os').tmpdir(),'ranker-'))
