@@ -400,7 +400,11 @@ async function createOrderForCashfree(userId: string, filter: ItemFilter): Promi
                         },
                     };
                 }
-            } catch {
+            } catch (error) {
+                const cfErr = extractCashfreeError(error);
+                console.error(
+                    `[Cashfree] Pending order sync error (${cfErr.status || cfErr.networkCode || 'unknown'}): ${cfErr.code || cfErr.type || 'unknown'}`
+                );
                 return {
                     ok: false,
                     status: 502,
@@ -493,7 +497,11 @@ async function createOrderForCashfree(userId: string, filter: ItemFilter): Promi
             amountInPaise,
             environment: config.envName,
         };
-    } catch {
+    } catch (error) {
+        const cfErr = extractCashfreeError(error);
+        console.error(
+            `[Cashfree] Create order failed (${cfErr.status || cfErr.networkCode || 'unknown'}): ${cfErr.code || cfErr.type || 'unknown'}`
+        );
         // Retain the PENDING reservation because an ambiguous failure does not prove rejection
         return {
             ok: false,

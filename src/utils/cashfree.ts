@@ -19,33 +19,85 @@ export interface CashfreeConfig {
     apiVersion?: string;
 }
 
-export function getCashfreeConfig(): CashfreeConfig | null {
+export type CashfreeConfigErrorReason =
+    | 'MISSING_APP_ID'
+    | 'MISSING_SECRET_KEY'
+    | 'MISSING_ENV'
+    | 'INVALID_ENV'
+    | 'ENV_SECRET_MISMATCH'
+    | 'INVALID_API_VERSION';
+
+export type CashfreeConfigStatus =
+    | { ok: true; config: CashfreeConfig }
+    | { ok: false; reason: CashfreeConfigErrorReason; detail: string };
+
+let cachedClient: Cashfree | null = null;
+let cachedFingerprint: string | null = null;
+let lastLoggedConfigIssue: string | null = null;
+
+function reportConfigIssue(reason: CashfreeConfigErrorReason, detail: string): CashfreeConfigStatus {
+    const key = `${reason}:${detail}`;
+    if (lastLoggedConfigIssue !== key) {
+        lastLoggedConfigIssue = key;
+        console.error(`[Cashfree] Configuration unavailable (${reason}): ${detail}`);
+    }
+    return { ok: false, reason, detail };
+}
+
+export function getCashfreeConfigStatus(): CashfreeConfigStatus {
     const appId = process.env.CASHFREE_APP_ID?.trim();
+    if (!appId) {
+        return reportConfigIssue('MISSING_APP_ID', 'CASHFREE_APP_ID is missing or empty.');
+    }
+
     const secretKey = process.env.CASHFREE_SECRET_KEY?.trim();
-    if (!appId || !secretKey) return null;
+    if (!secretKey) {
+        return reportConfigIssue('MISSING_SECRET_KEY', 'CASHFREE_SECRET_KEY is missing or empty.');
+    }
 
     const rawEnv = process.env.CASHFREE_ENV?.trim().toUpperCase();
     // Require explicit SANDBOX or PRODUCTION in production deployments to prevent silent misconfiguration
-    const resolvedEnv = rawEnv || (process.env.NODE_ENV === 'production' ? '' : 'SANDBOX');
-    if (resolvedEnv !== 'SANDBOX' && resolvedEnv !== 'PRODUCTION') return null;
+    if (!rawEnv && process.env.NODE_ENV === 'production') {
+        return reportConfigIssue(
+            'MISSING_ENV',
+            'CASHFREE_ENV must be explicitly set to SANDBOX or PRODUCTION when NODE_ENV=production.'
+        );
+    }
+
+    const resolvedEnv = rawEnv || 'SANDBOX';
+    if (resolvedEnv !== 'SANDBOX' && resolvedEnv !== 'PRODUCTION') {
+        const quotedHint = /^["'].*["']$/.test(resolvedEnv) ? ' Remove surrounding quotes.' : '';
+        return reportConfigIssue(
+            'INVALID_ENV',
+            `CASHFREE_ENV must be SANDBOX or PRODUCTION.${quotedHint}`
+        );
+    }
 
     const isProdSecret = secretKey.startsWith('cfsk_ma_prod_');
     const isTestSecret = secretKey.startsWith('cfsk_ma_test_');
     if ((resolvedEnv === 'PRODUCTION' && isTestSecret) || (resolvedEnv === 'SANDBOX' && isProdSecret)) {
-        if (!warnedKeyMismatch) {
-            warnedKeyMismatch = true;
-            console.error(
-                `[Cashfree] Environment mismatch: CASHFREE_ENV=${resolvedEnv} does not match the configured secret key prefix.`
-            );
-        }
-        return null;
+        return reportConfigIssue(
+            'ENV_SECRET_MISMATCH',
+            `CASHFREE_ENV=${resolvedEnv} does not match the configured secret key prefix.`
+        );
     }
 
     const env = resolvedEnv === 'PRODUCTION' ? CFEnvironment.PRODUCTION : CFEnvironment.SANDBOX;
     const apiVersion = process.env.CASHFREE_API_VERSION?.trim() || undefined;
-    if (apiVersion && !/^\d{4}-\d{2}-\d{2}$/.test(apiVersion)) return null;
+    if (apiVersion && !/^\d{4}-\d{2}-\d{2}$/.test(apiVersion)) {
+        return reportConfigIssue(
+            'INVALID_API_VERSION',
+            'CASHFREE_API_VERSION must match YYYY-MM-DD when set.'
+        );
+    }
 
-    return { appId, secretKey, env, envName: resolvedEnv, apiVersion };
+    lastLoggedConfigIssue = null;
+    return { ok: true, config: { appId, secretKey, env, envName: resolvedEnv, apiVersion } };
+}
+
+export function getCashfreeConfig(): CashfreeConfig | null {
+    const status = getCashfreeConfigStatus();
+    return status.ok ? status.config : null;
 }
 
 export function isCashfreeConfigured(): boolean {
@@ -61,10 +113,6 @@ export function getFrontendBaseUrl(): string {
     return raw.replace(/\/+$/, '');
 }
 
-let cachedClient: Cashfree | null = null;
-let cachedFingerprint: string | null = null;
-let warnedKeyMismatch = false;
-
 function configFingerprint(config: CashfreeConfig): string {
     return crypto
         .createHash('sha256')
@@ -76,17 +124,6 @@ export function getCashfreeClient(): Cashfree {
     const config = getCashfreeConfig();
     if (!config) {
         throw new Error('Cashfree payment gateway is not configured');
-    }
-
-    if (!warnedKeyMismatch) {
-        const isProdSecret = config.secretKey.startsWith('cfsk_ma_prod_');
-        const isTestSecret = config.secretKey.startsWith('cfsk_ma_test_');
-        if ((config.envName === 'SANDBOX' && isProdSecret) || (config.envName === 'PRODUCTION' && isTestSecret)) {
-            warnedKeyMismatch = true;
-            console.warn(
-                `[Cashfree] Environment mismatch detected: CASHFREE_ENV=${config.envName} does not match the configured secret key prefix.`
-            );
-        }
     }
 
     const fingerprint = configFingerprint(config);
@@ -194,15 +231,17 @@ export function buildReturnUrl(merchantOrderId: string): string {
     return `${baseUrl}/payment/return?merchantOrderId=${encodeURIComponent(merchantOrderId)}`;
 }
 
-export function extractCashfreeError(error: unknown): { status?: number; code?: string; type?: string } {
+export function extractCashfreeError(error: unknown): { status?: number; code?: string; type?: string; networkCode?: string } {
     if (!error || typeof error !== 'object') return {};
     const axiosLike = error as {
+        code?: string;
         response?: { status?: number; data?: { code?: string; type?: string } };
     };
     return {
         status: typeof axiosLike.response?.status === 'number' ? axiosLike.response.status : undefined,
         code: typeof axiosLike.response?.data?.code === 'string' ? axiosLike.response.data.code : undefined,
         type: typeof axiosLike.response?.data?.type === 'string' ? axiosLike.response.data.type : undefined,
+        networkCode: typeof axiosLike.code === 'string' && !axiosLike.response?.status ? axiosLike.code : undefined,
     };
 }
 

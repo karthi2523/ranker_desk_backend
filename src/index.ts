@@ -154,7 +154,12 @@ app.use(((err, _req, res, next) => {
 }) as express.ErrorRequestHandler);
 
 export default app;
+import { getCashfreeConfigStatus } from './utils/cashfree';
 const HOST = process.env.HOST || (isManagedHost || process.env.NODE_ENV === 'production' ? '0.0.0.0' : '127.0.0.1');
 if (require.main === module) app.listen(PORT as number, HOST, () => {
     console.log(`Server running on ${HOST}:${PORT}`);
+    const cfStatus = getCashfreeConfigStatus();
+    if (cfStatus.ok) {
+        console.log(`[Cashfree] Ready (${cfStatus.config.envName}, apiVersion=${cfStatus.config.apiVersion || 'sdk-default'})`);
+    }
 });

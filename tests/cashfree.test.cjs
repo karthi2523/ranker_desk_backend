@@ -62,12 +62,33 @@ test('Cashfree helpers validate config, convert rupees/paise safely, normalize p
     assert.throws(() => cf.verifyCashfreeWebhookSignature(validSig, rawBody, undefined));
 
     const prevEnv = process.env.CASHFREE_ENV;
+    const prevNodeEnv = process.env.NODE_ENV;
+    const prevAppId = process.env.CASHFREE_APP_ID;
     const prevSecret = process.env.CASHFREE_SECRET_KEY;
+    const prevApiVersion = process.env.CASHFREE_API_VERSION;
     const prevFrontend = process.env.FRONTEND_URL;
     const prevReturn = process.env.CASHFREE_RETURN_URL;
     try {
         process.env.CASHFREE_ENV = 'INVALID_MODE';
         assert.equal(cf.getCashfreeConfig(), null);
+        assert.equal(cf.getCashfreeConfigStatus().reason, 'INVALID_ENV');
+
+        delete process.env.CASHFREE_APP_ID;
+        assert.equal(cf.getCashfreeConfigStatus().reason, 'MISSING_APP_ID');
+        process.env.CASHFREE_APP_ID = 'cf_test_app_id';
+
+        delete process.env.CASHFREE_SECRET_KEY;
+        assert.equal(cf.getCashfreeConfigStatus().reason, 'MISSING_SECRET_KEY');
+        process.env.CASHFREE_SECRET_KEY = secret;
+
+        delete process.env.CASHFREE_ENV;
+        process.env.NODE_ENV = 'production';
+        assert.equal(cf.getCashfreeConfigStatus().reason, 'MISSING_ENV');
+        process.env.CASHFREE_ENV = 'PRODUCTION';
+
+        process.env.CASHFREE_API_VERSION = 'invalid-date';
+        assert.equal(cf.getCashfreeConfigStatus().reason, 'INVALID_API_VERSION');
+        delete process.env.CASHFREE_API_VERSION;
 
         // PRODUCTION selects CFEnvironment.PRODUCTION and enforces HTTPS return URLs
         process.env.CASHFREE_ENV = 'PRODUCTION';
@@ -101,16 +122,35 @@ test('Cashfree helpers validate config, convert rupees/paise safely, normalize p
         process.env.FRONTEND_URL = 'https://rankerdesk.com';
         process.env.CASHFREE_SECRET_KEY = 'cfsk_ma_test_example_placeholder';
         assert.equal(cf.getCashfreeConfig(), null);
+        assert.equal(cf.getCashfreeConfigStatus().reason, 'ENV_SECRET_MISMATCH');
         process.env.CASHFREE_ENV = 'SANDBOX';
         process.env.CASHFREE_SECRET_KEY = 'cfsk_ma_prod_example_placeholder';
         assert.equal(cf.getCashfreeConfig(), null);
+        assert.equal(cf.getCashfreeConfigStatus().reason, 'ENV_SECRET_MISMATCH');
     } finally {
-        process.env.CASHFREE_ENV = prevEnv;
-        process.env.CASHFREE_SECRET_KEY = prevSecret;
+        if (prevEnv === undefined) delete process.env.CASHFREE_ENV;
+        else process.env.CASHFREE_ENV = prevEnv;
+        if (prevNodeEnv === undefined) delete process.env.NODE_ENV;
+        else process.env.NODE_ENV = prevNodeEnv;
+        if (prevAppId === undefined) delete process.env.CASHFREE_APP_ID;
+        else process.env.CASHFREE_APP_ID = prevAppId;
+        if (prevSecret === undefined) delete process.env.CASHFREE_SECRET_KEY;
+        else process.env.CASHFREE_SECRET_KEY = prevSecret;
+        if (prevApiVersion === undefined) delete process.env.CASHFREE_API_VERSION;
+        else process.env.CASHFREE_API_VERSION = prevApiVersion;
         process.env.FRONTEND_URL = prevFrontend;
         if (prevReturn === undefined) delete process.env.CASHFREE_RETURN_URL;
         else process.env.CASHFREE_RETURN_URL = prevReturn;
     }
+
+    assert.deepEqual(
+        cf.extractCashfreeError({ code: 'ECONNABORTED' }),
+        { status: undefined, code: undefined, type: undefined, networkCode: 'ECONNABORTED' }
+    );
+    assert.deepEqual(
+        cf.extractCashfreeError({ response: { status: 401, data: { code: 'authentication_failed', type: 'authentication_error' } } }),
+        { status: 401, code: 'authentication_failed', type: 'authentication_error', networkCode: undefined }
+    );
 
     const sanitized = cf.sanitizeCashfreePaymentDetails(
         { cf_order_id: '999', order_id: id1, order_status: 'PAID', order_amount: 10, order_currency: 'INR' },
